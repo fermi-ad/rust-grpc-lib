@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [7.9.0] — 2026-11-30
+
+### Changed
+
+- **Updated the pin of interface-definitions.** Add the v1 parameter-page persistence service from interface-definitions PR #132.
+
+---
+
 ## [7.8.0] — 2026-11-24
 
 ### Changed
