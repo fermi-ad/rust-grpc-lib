@@ -87,7 +87,7 @@ Every method declares exactly one policy:
 
 - Roles are string literals or paths to `&str` constants. Only **realm** roles count; client roles never match.
 - `T` is the message, or `rust_grpc_lib::tonic::Streaming<Req>` for client- and bidirectional-streaming RPCs. Bind the context to a plain name (`ctx`, `mut ctx`); a plain `tonic::Request<T>` parameter is a compile error.
-- Policy attributes need no import inside the block; `AuthenticatedContext` and `PublicContext` must be in scope.
+- Policy attributes need no import inside the block; `AuthenticatedContext` and `PublicContext` must be in scope. The macro recognizes a policy attribute only as the bare name or as `rust_grpc_lib::<name>` (with or without a leading `::`); another crate's attribute with the same name, such as `#[other_crate::public]`, is left for that crate's macro.
 - Wire names match the Rust names ignoring case, `_` and `r#` (`get_end_point_one` matches `getEndPointOne`). Two methods that collide this way are a compile error.
 - If `FooServer` cannot be derived from the trait path, write `#[access_controlled_service(server = path::to::FooServer)]` (no generics).
 - The macro only declares policies; the gate that `add_service` installs enforces them. A context built for a call that skipped the gate makes the call fail with `Internal "authentication is not configured"` before your body runs. Unit tests therefore call handlers with a `Request<T>` (see [Unit-test a handler](testing.md#unit-test-a-handler)), and rust-analyzer may show the trait's `Request<T>` signature instead of `ctx`.
