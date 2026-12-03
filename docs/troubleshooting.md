@@ -67,7 +67,7 @@ The complete list is under "Compile errors" in the `access_controlled_service` r
 |---|---|
 | `#[access_controlled_service]` must be placed above `#[async_trait]` | Swap the two attributes |
 | method `x` declares no access policy; add `#[roles(..)]` or `#[any_authenticated]` or `#[public]` | Add a policy |
-| a method declares exactly one access policy | Remove the extra policy |
+| a method must declare exactly one access policy: `#[roles(..)]` or `#[any_authenticated]` or `#[public]` | Remove the extra policy |
 | expected `any` or `all` / expected a string literal or a path to a `&str` constant / at least one role is required | Write `#[roles(any("a", ..))]` or `#[roles(all(..))]` with literals or `&str` constants, never empty |
 | the request parameter must be `AuthenticatedContext<T>`, not a plain `tonic::Request<T>` | Take `ctx: AuthenticatedContext<T>` (or `PublicContext<T>` for `#[public]`) |
 | a `#[public]` method takes `PublicContext<T>`, not `AuthenticatedContext<T>` (or the reverse) | Match the context to the policy |
