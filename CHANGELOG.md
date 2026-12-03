@@ -172,7 +172,6 @@ A consumer now needs only `rust-grpc-lib` (not renamed) plus `tokio`, and `traci
 - **Updated the pin of interface-definitions.** adds mi8 autotune config file interface
 
 ---
-
 ## [7.7.0] — 2026-11-10
 
 ### Changed
