@@ -3,6 +3,9 @@
 use std::future::Future;
 use std::io;
 
+#[cfg(unix)]
+use tokio::signal::unix::{SignalKind, signal};
+
 /// Waits for SIGTERM or SIGINT on Unix, or Ctrl-C on Windows. Registration
 /// happens when the future is first polled.
 ///
@@ -21,8 +24,6 @@ pub async fn shutdown_signal() -> io::Result<()> {
 // notifications during startup are already captured by the listeners.
 #[cfg(unix)]
 pub(super) fn register() -> io::Result<impl Future<Output = ()>> {
-    use tokio::signal::unix::{SignalKind, signal};
-
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
     Ok(async move {

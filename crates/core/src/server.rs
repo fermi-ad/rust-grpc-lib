@@ -225,6 +225,10 @@ impl<V: TokenValidator> GrpcServerBuilder<V> {
     /// `NotServing`; zero closes connections immediately. Remaining RPCs are
     /// dropped at expiry, which is not an error. The server-owned telemetry
     /// flush can take up to five more seconds.
+    ///
+    /// The grace timer needs a Tokio runtime with time enabled, even when the
+    /// value is zero, if any connection is still open when shutdown begins;
+    /// see [`Self::serve`].
     #[must_use = "this consumes the builder and returns an updated one; the shutdown grace is lost if the result is dropped"]
     pub fn shutdown_grace(mut self, grace: Duration) -> Self {
         self.shutdown_grace = grace;
@@ -255,7 +259,10 @@ impl<V: TokenValidator> GrpcServerBuilder<V> {
     ///
     /// # Panics
     ///
-    /// Requires a Tokio runtime with I/O enabled (`enable_all()` is sufficient).
+    /// Requires a Tokio runtime with I/O and time enabled (`enable_all()` is
+    /// sufficient). The time driver is first needed when shutdown begins with
+    /// connections still open, so a runtime without it can serve normally and
+    /// then panic during the drain.
     pub async fn serve(self, addr: SocketAddr) -> Result<(), ServeError> {
         if self.handle_signals {
             let signal = shutdown::register().map_err(ServeError::Signal)?;
@@ -282,6 +289,11 @@ impl<V: TokenValidator> GrpcServerBuilder<V> {
     ///
     /// [`ServeError::Bind`] or [`ServeError::Transport`]; a completed shutdown
     /// returns `Ok(())`.
+    ///
+    /// # Panics
+    ///
+    /// Requires a Tokio runtime with I/O and time enabled (`enable_all()` is
+    /// sufficient); see [`Self::serve`].
     pub async fn serve_with_shutdown(
         self,
         addr: SocketAddr,
@@ -305,6 +317,11 @@ impl<V: TokenValidator> GrpcServerBuilder<V> {
     /// [`ServeError::Transport`] if the transport fails; there is no bind
     /// step, so never [`ServeError::Bind`]. A completed shutdown returns
     /// `Ok(())`.
+    ///
+    /// # Panics
+    ///
+    /// Requires a Tokio runtime with I/O and time enabled (`enable_all()` is
+    /// sufficient); see [`Self::serve`].
     pub async fn serve_on_listener(
         self,
         listener: TcpListener,
