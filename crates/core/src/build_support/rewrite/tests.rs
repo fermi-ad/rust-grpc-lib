@@ -350,6 +350,83 @@ fn keeps_methods_separate_and_preserves_crlf_in_an_escaped_package() {
 }
 
 #[test]
+fn emits_wire_methods_when_a_formatter_breaks_the_named_service_declaration() {
+    let dir = Scratch::new("wire-methods-broken");
+    let source = concat!(
+        "pub mod example_db_server {\n",
+        "                \"/pkg.ExampleDB/GetURL\" => {\n",
+        "    impl<T> tonic::server::NamedService\n",
+        "        for ExampleDbServer<T>\n",
+        "    {\n",
+        "        const NAME: &'static str = SERVICE_NAME;\n",
+        "    }\n",
+        "}\n",
+        "pub mod other_server {\n",
+        "                \"/pkg.Other/Ping\" => {\n",
+        "    impl<T>\n",
+        "        tonic::server::NamedService for OtherServer<T>\n",
+        "    {\n",
+        "    }\n",
+        "}\n",
+    );
+    let expected = concat!(
+        "pub mod example_db_server {\n",
+        "                \"/pkg.ExampleDB/GetURL\" => {\n",
+        "    impl<T> ::rust_grpc_lib::__private::WireMethods for ExampleDbServer<T> {\n",
+        "        const WIRE_METHODS: &'static [&'static str] = &[\n",
+        "            \"pkg.ExampleDB/GetURL\",\n",
+        "        ];\n",
+        "    }\n",
+        "    impl<T> ::rust_grpc_lib::__private::tonic::server::NamedService\n",
+        "        for ExampleDbServer<T>\n",
+        "    {\n",
+        "        const NAME: &'static str = SERVICE_NAME;\n",
+        "    }\n",
+        "}\n",
+        "pub mod other_server {\n",
+        "                \"/pkg.Other/Ping\" => {\n",
+        "    impl<T> ::rust_grpc_lib::__private::WireMethods for OtherServer<T> {\n",
+        "        const WIRE_METHODS: &'static [&'static str] = &[\n",
+        "            \"pkg.Other/Ping\",\n",
+        "        ];\n",
+        "    }\n",
+        "    impl<T>\n",
+        "        ::rust_grpc_lib::__private::tonic::server::NamedService for OtherServer<T>\n",
+        "    {\n",
+        "    }\n",
+        "}\n",
+    );
+    dir.write("pkg.rs", source);
+    let packages = ["pkg".to_string()];
+
+    rewrite_generated_files(&dir.0, &packages).expect("rewrite succeeds");
+    assert_eq!(dir.read("pkg.rs"), expected);
+
+    rewrite_generated_files(&dir.0, &packages).expect("second rewrite succeeds");
+    assert_eq!(dir.read("pkg.rs"), expected);
+}
+
+#[test]
+fn leaves_other_impls_in_a_server_module_alone() {
+    let dir = Scratch::new("other-impls");
+    let source = concat!(
+        "pub mod example_db_server {\n",
+        "    impl<T> Clone\n",
+        "        for ExampleDbServer<T>\n",
+        "    {\n",
+        "    }\n",
+        "    impl<T> Foo for Bar<T> {\n",
+        "    }\n",
+        "}\n",
+    );
+    dir.write("pkg.rs", source);
+
+    rewrite_generated_files(&dir.0, &["pkg".to_string()]).expect("rewrite succeeds");
+
+    assert_eq!(dir.read("pkg.rs"), source);
+}
+
+#[test]
 fn rewrites_the_well_known_types_file_when_present() {
     let dir = Scratch::new("well-known");
     dir.write("google.protobuf.rs", "x: tonic::Status\n");

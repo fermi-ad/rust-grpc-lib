@@ -30,9 +30,15 @@ static TONIC_PATH_START: LazyLock<Regex> =
 // Where `tonic` lives from a consumer's point of view: `rust-grpc-lib`
 // re-exports it under `__private`.
 const REPLACEMENT: &str = "${1}::rust_grpc_lib::__private::tonic::";
-const NAMED_SERVICE_IMPL: &str =
-    "    impl<T> ::rust_grpc_lib::__private::tonic::server::NamedService for ";
 const WIRE_METHODS_IMPL: &str = "    impl<T> ::rust_grpc_lib::__private::WireMethods for ";
+
+// The start of an impl declaration whose generics are `<T>`, as `impl<T>`
+// followed by the first word of the declaration. Matching is done on the
+// declaration with all whitespace removed (see `compact_declaration`), so
+// formatters may break or indent it however they like.
+const NAMED_SERVICE_IMPL_COMPACT: &str =
+    "impl<T>::rust_grpc_lib::__private::tonic::server::NamedServicefor";
+const WIRE_METHODS_IMPL_COMPACT: &str = "impl<T>::rust_grpc_lib::__private::WireMethodsfor";
 
 /// Qualifies each path-start `tonic::`; already-qualified paths, other
 /// identifiers, method calls and raw identifiers are left alone, so it is
@@ -75,7 +81,11 @@ fn rewrite_file(path: &Path) -> io::Result<()> {
     let mut writer = BufWriter::new(File::create(temp_path)?);
 
     let mut line = String::new();
-    let mut server_wire_methods = None;
+    let mut server_wire_methods: Option<Vec<String>> = None;
+    // Lines of an `impl<T>` declaration that is still being read. A formatter
+    // may break the declaration over several lines, so it is held back until
+    // its opening brace and judged as a whole.
+    let mut pending_impl: Vec<String> = Vec::new();
     loop {
         line.clear();
         if reader.read_line(&mut line)? == 0 {
@@ -83,33 +93,43 @@ fn rewrite_file(path: &Path) -> io::Result<()> {
         }
         let qualified = qualify_tonic_paths(&line);
         let text = qualified.trim_end_matches(['\r', '\n']);
+        if !pending_impl.is_empty() {
+            let complete = ends_declaration(text);
+            pending_impl.push(qualified.into_owned());
+            if complete {
+                finish_impl(&mut writer, &mut pending_impl, &mut server_wire_methods)?;
+            }
+            continue;
+        }
         // tonic-build emits unindented module boundaries. On a repeat pass,
         // our WireMethods impl appears before the NamedService anchor.
         if text.starts_with("pub mod ") {
             server_wire_methods = text.ends_with("_server {").then(Vec::new);
-        } else if text == "}" || text.starts_with(WIRE_METHODS_IMPL) {
+        } else if text == "}" {
             server_wire_methods = None;
-        } else if let Some(wire_methods) = &mut server_wire_methods {
+        } else if server_wire_methods.is_some() {
             if let Some(wire_method) = text
                 .trim_start()
                 .strip_prefix("\"/")
                 .and_then(|arm| arm.strip_suffix("\" => {"))
             {
-                wire_methods.push(wire_method.to_owned());
-            } else if let Some(server_type) = text
-                .strip_prefix(NAMED_SERVICE_IMPL)
-                .and_then(|tail| tail.strip_suffix("<T> {"))
-            {
-                write_wire_methods_impl(
-                    &mut writer,
-                    server_type,
-                    wire_methods,
-                    &qualified[text.len()..],
-                )?;
-                server_wire_methods = None;
+                if let Some(wire_methods) = server_wire_methods.as_mut() {
+                    wire_methods.push(wire_method.to_owned());
+                }
+            } else if text.trim_start().starts_with("impl<T>") {
+                let complete = ends_declaration(text);
+                pending_impl.push(qualified.into_owned());
+                if complete {
+                    finish_impl(&mut writer, &mut pending_impl, &mut server_wire_methods)?;
+                }
+                continue;
             }
         }
         writer.write_all(qualified.as_bytes())?;
+    }
+    // A declaration cut off by the end of the file is not ours to judge.
+    for held in pending_impl.drain(..) {
+        writer.write_all(held.as_bytes())?;
     }
     writer.flush()?;
 
@@ -117,6 +137,51 @@ fn rewrite_file(path: &Path) -> io::Result<()> {
     drop(writer);
 
     fs::rename(temp_path, path)
+}
+
+// Whether this line finishes an impl declaration: it opens the body (or, for
+// something that is not a declaration after all, ends a statement).
+fn ends_declaration(text: &str) -> bool {
+    text.contains(['{', ';'])
+}
+
+// Writes out a complete `impl<T>` declaration. When it is the NamedService
+// impl of a server module, the WireMethods impl is written first; when it is
+// our own WireMethods impl (a repeat pass), the module is done.
+fn finish_impl(
+    writer: &mut impl Write,
+    pending_impl: &mut Vec<String>,
+    server_wire_methods: &mut Option<Vec<String>>,
+) -> io::Result<()> {
+    let compact = compact_declaration(&pending_impl.concat());
+    if compact.starts_with(WIRE_METHODS_IMPL_COMPACT) {
+        *server_wire_methods = None;
+    } else if let (Some(server_type), Some(wire_methods)) = (
+        named_service_server_type(&compact),
+        server_wire_methods.as_ref(),
+    ) {
+        let first = &pending_impl[0];
+        let line_ending = &first[first.trim_end_matches(['\r', '\n']).len()..];
+        write_wire_methods_impl(writer, server_type, wire_methods, line_ending)?;
+        *server_wire_methods = None;
+    }
+    for held in pending_impl.drain(..) {
+        writer.write_all(held.as_bytes())?;
+    }
+    Ok(())
+}
+
+// The declaration with all whitespace removed, so that line breaks and
+// indentation chosen by a formatter do not matter.
+fn compact_declaration(declaration: &str) -> String {
+    declaration.split_whitespace().collect()
+}
+
+// The server type of a compacted `impl<T> NamedService for Type<T> {`.
+fn named_service_server_type(compact: &str) -> Option<&str> {
+    compact
+        .strip_prefix(NAMED_SERVICE_IMPL_COMPACT)?
+        .strip_suffix("<T>{")
 }
 
 fn write_wire_methods_impl(
