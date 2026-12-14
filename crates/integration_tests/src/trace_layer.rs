@@ -121,7 +121,8 @@ async fn handler_sees_the_rpc_method_and_user_lands_on_the_rpc_span_despite_inst
     );
 
     let rpc = rpc_span(&capture, "getEndPointOne");
-    assert_eq!(rpc.field("user"), Some(TEST_USER));
+    assert_eq!(rpc.field("user_id"), Some(TEST_USER));
+    assert_eq!(rpc.field("user_name"), Some(TEST_USER));
 
     // `Span::current()` here is the handler's span, which lacks a `user`
     // field; `user` landing on the rpc span shows the gate records there.
@@ -189,5 +190,6 @@ async fn timed_out_rpc_is_recorded_as_cancelled() {
     // `Cancelled`; the gate already ran and recorded `user`.
     let span = rpc_span(&capture, "getEndPointTwo");
     assert_eq!(span.field("grpc.status"), Some("Cancelled"));
-    assert_eq!(span.field("user"), Some(TEST_USER));
+    assert_eq!(span.field("user_id"), Some(TEST_USER));
+    assert_eq!(span.field("user_name"), Some(TEST_USER));
 }

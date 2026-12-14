@@ -51,7 +51,9 @@ pub fn test_validator(kid: &str) -> Arc<KeyValidator> {
 /// defect).
 #[must_use = "the token is returned, not sent anywhere"]
 pub fn test_token(kid: &str, sub: &str, roles: &[&str]) -> String {
-    mint(kid, sub, roles, 3600, true)
+    let now = unix_seconds();
+    let (iat, exp) = (now, now + 3600);
+    mint(kid, sub, roles, iat, exp)
 }
 
 /// Like [`test_token`], but expired two minutes ago (beyond the validator's
@@ -62,26 +64,25 @@ pub fn test_token(kid: &str, sub: &str, roles: &[&str]) -> String {
 /// As [`test_token`].
 #[must_use = "the token is returned, not sent anywhere"]
 pub fn expired_test_token(kid: &str, sub: &str, roles: &[&str]) -> String {
-    mint(kid, sub, roles, 120, false)
+    let now = unix_seconds();
+    let (iat, exp) = (now - 2 * 120, now - 120);
+    mint(kid, sub, roles, iat, exp)
 }
 
-// `future`: valid from now for `offset_secs`. Otherwise issued
-// `2 * offset_secs` ago and expired `offset_secs` ago.
-fn mint(kid: &str, sub: &str, roles: &[&str], offset_secs: u64, future: bool) -> String {
-    let now = SystemTime::now()
+fn unix_seconds() -> u64 {
+    SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .expect("the clock is after the Unix epoch")
-        .as_secs();
-    let (iat, exp) = if future {
-        (now, now + offset_secs)
-    } else {
-        (now - 2 * offset_secs, now - offset_secs)
-    };
+        .as_secs()
+}
+
+fn mint(kid: &str, sub: &str, roles: &[&str], iat: u64, exp: u64) -> String {
     let payload = json!({
         "sub": sub,
         "iat": iat,
         "exp": exp,
         "realm_access": { "roles": roles },
+        "preferred_username": sub,
     });
     let key = EncodingKey::from_rsa_pem(test_fixtures::RSA_PRIVATE_PEM.as_bytes())
         .expect("the fixture private key must parse");

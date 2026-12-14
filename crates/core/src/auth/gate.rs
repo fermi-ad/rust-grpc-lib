@@ -104,7 +104,7 @@ impl<S, V: TokenValidator> AuthGate<S, V> {
             .validator
             .validate(token)
             .map_err(|e| Status::unauthenticated(e.to_string()))?;
-        span.record_user(claims.sub());
+        span.record_user(claims.sub(), claims.preferred_username());
 
         if !access.permits(&claims) {
             log_denied(&claims, rpc, access, remote_addr);

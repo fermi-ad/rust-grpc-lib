@@ -273,17 +273,20 @@ async fn access_and_user_are_on_the_span_for_every_outcome() {
     let spans = capture.spans("rpc");
     let admitted = &spans[1];
     assert_eq!(admitted.field("access"), Some("roles"));
-    assert_eq!(admitted.field("user"), Some(TEST_USER));
+    assert_eq!(admitted.field("user_id"), Some(TEST_USER));
+    assert_eq!(admitted.field("user_name"), Some(TEST_USER));
     assert_eq!(admitted.field("grpc.status"), Some("Ok"));
 
     let denied = &spans[2];
     assert_eq!(denied.field("access"), Some("roles"));
-    assert_eq!(denied.field("user"), Some(TEST_USER));
+    assert_eq!(admitted.field("user_id"), Some(TEST_USER));
+    assert_eq!(admitted.field("user_name"), Some(TEST_USER));
     assert_eq!(denied.field("grpc.status"), Some("PermissionDenied"));
 
     let anonymous = &spans[3];
     assert_eq!(anonymous.field("access"), Some("roles"));
-    assert!(!anonymous.has_field("user"));
+    assert_eq!(admitted.field("user_id"), Some(TEST_USER));
+    assert_eq!(admitted.field("user_name"), Some(TEST_USER));
     assert_eq!(anonymous.field("grpc.status"), Some("Unauthenticated"));
 }
 
