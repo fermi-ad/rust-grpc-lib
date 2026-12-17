@@ -7,6 +7,57 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [9.0.0] — 2026-12-17
+
+This is a breaking release. Read "Migrating from 8.0.0" below before upgrading.
+
+Adds server metrics, graceful shutdown on process signals, and a test server harness on top of the 8.0.0 gate. Several items change what 8.0.0 shipped: the `RequestContext` rename, the return type of `serve`, the `WireMethods` requirement on `add_service`, and the `rpc` span fields; see "Changed (breaking)".
+
+### Added
+
+- **Server metrics** (`server`): `TelemetryConfig`, explicit `Telemetry` providers, meters and configurable seconds histograms, plus `.on_call_complete(..)` completion observers. The outermost layer tracks `rpc.server.call.duration` and `rpc.server.active_requests` using bounded wire-method labels; an active provider can also report `runtime.scheduling_delay`. An endpoint enables OTLP/HTTP export; without one the meter is a no-op. `.without_telemetry()` removes call tracking and observation. Providers passed with `.with_caller_owned_telemetry(&telemetry)` are flushed by the caller. `.telemetry_config(..)` overrides `TelemetryConfig::from_env()` for server-owned telemetry, and `.meter()` exposes the server's meter. See [Telemetry](docs/server.md#telemetry).
+- **Graceful shutdown on process signals.** `serve(addr)` drains on SIGTERM/SIGINT on Unix or Ctrl-C on Windows and returns `Ok(())` after the drain. Signal registration failures return the new `ServeError::Signal`. `.without_signal_handling()` disables automatic shutdown signals for `serve` only.
+- **`server::shutdown_signal()`** waits for the default signals in caller-owned shutdown logic.
+- **`.shutdown_grace(duration)`** (30 seconds by default) bounds the drain for every serve method. Expiry force-closes remaining connections and is not an error. Server-owned telemetry then has a separate wait of up to five seconds for flush and shutdown.
+- **Wire method metadata in generated servers.** `generate_protos` now emits a hidden `WireMethods` implementation for each server, used for bounded metric labels.
+- **`testing::InMemoryMetrics` and `testing::TestServer`** (`test-util`). `InMemoryMetrics` provides SDK histogram and counter snapshots and polling helpers. `TestServer` starts a loopback server with a test validator, optional in-memory metrics, and bounded shutdown.
+- **`user_name` on the `rpc` span**: the token's `preferred_username`, when the token has one.
+- **`AuthenticatedContext::preferred_username()`** returns the token's `preferred_username` claim, or `None` if the token has none.
+- **`rust_grpc_lib::telemetry::opentelemetry`**: the OpenTelemetry API, re-exported so consumers need no direct dependency.
+
+### Changed (breaking)
+
+- **`RequestContext` is renamed `AuthenticatedContext`.** The new name says what the type guarantees (a validated caller) and pairs with `PublicContext`. There is no alias for the old name. This is a source-breaking rename for code written against 8.0.0; see "Migrating from 8.0.0". Everything else about the type is as in 8.0.0: no claims type parameter, `claims` and `message` as the only fields, and the rest reached through `Deref` to `CallInfo`. The compile error for the context on a `#[public]` method now names `AuthenticatedContext`.
+- **`GrpcServerBuilder::serve(addr)` returns `Result<(), ServeError>`** instead of `Result<Infallible, ServeError>`, and can succeed after shutdown. Code that used `let Err(err) = serve(addr).await;` as an exhaustive pattern no longer compiles.
+- **`ServeError` has a new `Signal` variant** (the enum was already `#[non_exhaustive]`).
+- **The `rpc` span records `user_id` and `user_name` instead of `user`.** `user_id` is the token's `sub`. The denial event on target `rust_grpc_lib::authz` keeps its `user` field.
+- **`add_service` requires the `WireMethods` implementation** emitted by `generate_protos`, even with telemetry disabled. Rebuild to regenerate protos, and regenerate any checked-in output. Hand-written tonic servers remain unsupported.
+- **The `server` feature pulls in more dependencies.** It enables the OpenTelemetry metrics stack, reqwest and rustls, and Tokio's `rt`, `signal`, `sync` and `time` features. Client-only builds do not compile this stack.
+- **`serve` and the other serve methods need a Tokio runtime with the time driver enabled** (the default, and included in `enable_all()`). The grace timer is first needed when shutdown begins with connections still open, so a runtime without it can serve normally and then panic during the drain.
+- **`testing::test_token` includes `preferred_username`**, set to the `sub` argument.
+
+### Documentation
+
+- The README is condensed to a quick start, and the guides in `docs/` (`client.md`, `concepts.md`, `server.md`, `testing.md`, `troubleshooting.md`) are rewritten to cover telemetry, shutdown and the test helpers. `docs/troubleshooting.md` notes the timer-runtime requirement.
+- Crate-level and `build_support` rustdoc is condensed; the long guidance now lives in the guides.
+- The `#[public]` documentation no longer calls it "greppable".
+
+### Internal
+
+- `integration_tests` adds `telemetry` (end-to-end server metrics against in-memory collection and a local OTLP/HTTP listener) and two separate test binaries, `tests/shutdown_sigterm.rs` and `tests/shutdown_sigint.rs`, which check graceful shutdown on a real signal, each in its own process because a signal changes the process's handlers. The `trybuild` suite covers every class of compile error; argument errors, server-path errors and the remaining `roles` grammar errors are covered by unit tests only. The compile-fail case `request_context_on_public` is renamed `authenticated_context_on_public`. An unused-dependencies lint in the crate is resolved.
+- `scripts/gen-test-fixtures.sh` generates canonical wire names for servers.
+- The generated-code rewrite in `build_support` adds the `WireMethods` implementation next to each `NamedService` implementation, and is idempotent on repeat passes.
+
+### Migrating from 8.0.0
+
+1. **Rename `RequestContext` to `AuthenticatedContext`** in handler parameters and imports (`rust_grpc_lib::auth::AuthenticatedContext`), and in `RequestContext::for_test(..)` calls (`AuthenticatedContext::for_test(..)`).
+2. **Rebuild** so `generate_protos` regenerates servers with wire method metadata. Regenerate any checked-in generated code.
+3. **If you match on `serve(addr).await`** as `Result<Infallible, _>`, handle `Ok(())`: `serve` now returns after a signal-driven drain. A `ServeError` match needs a wildcard arm for `Signal`.
+4. **Check consumers of the `rpc` span**: `user` is now `user_id`, and `user_name` is new.
+5. **Check the runtime** that runs the server has the time driver enabled.
+
+---
+
 ## [8.0.0] — 2026-12-07
 
 This is a breaking release. Read the migration guide below before upgrading from 7.7.0.

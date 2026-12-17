@@ -8,7 +8,7 @@ use tokio::net::TcpListener;
 use tokio::time::{sleep, timeout};
 
 use rust_grpc_lib::access_controlled_service;
-use rust_grpc_lib::auth::{KeyValidator, RequestContext};
+use rust_grpc_lib::auth::{AuthenticatedContext, KeyValidator};
 use rust_grpc_lib::server::{GrpcServer, GrpcServerBuilder, ServeError};
 use rust_grpc_lib::testing::{ServingStatus, StreamExt, health_watch};
 use rust_grpc_lib::tonic::{Code, Response, Status};
@@ -29,7 +29,7 @@ impl ExampleDb for Stub {
     #[any_authenticated]
     async fn get_end_point_one(
         &self,
-        _ctx: RequestContext<IdList>,
+        _ctx: AuthenticatedContext<IdList>,
     ) -> Result<Response<ReplyOne>, Status> {
         Ok(Response::new(ReplyOne {
             section_one: vec![],
@@ -39,7 +39,7 @@ impl ExampleDb for Stub {
     #[any_authenticated]
     async fn get_end_point_two(
         &self,
-        _ctx: RequestContext<IdList>,
+        _ctx: AuthenticatedContext<IdList>,
     ) -> Result<Response<ReplyTwo>, Status> {
         sleep(Duration::from_secs(30)).await;
         Err(Status::unimplemented("unreachable in the tests"))
@@ -68,7 +68,6 @@ async fn health_needs_no_token_and_reports_every_service() {
 async fn health_turns_not_serving_when_shutdown_begins() {
     let running = serve(builder()).await;
 
-    // A `Watch` stream still gets updates while the server drains.
     let mut watch = health_watch(connect(running.addr).await, SERVICE_NAME)
         .await
         .unwrap();
@@ -109,8 +108,7 @@ async fn serving_on_an_occupied_port_is_a_bind_error() {
     let occupied = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = occupied.local_addr().unwrap();
 
-    // `Ok` is `Infallible`, so this pattern is irrefutable.
-    let Err(err) = builder().serve(addr).await;
+    let err = builder().serve(addr).await.unwrap_err();
 
     assert!(matches!(err, ServeError::Bind(_)), "{err:?}");
 }

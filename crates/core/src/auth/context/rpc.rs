@@ -86,7 +86,8 @@ impl RpcSpan {
             grpc.status = tracing::field::Empty,
             latency_ms = tracing::field::Empty,
             stream_ms = tracing::field::Empty,
-            user = tracing::field::Empty,
+            user_id = tracing::field::Empty,
+            user_name = tracing::field::Empty,
             access = tracing::field::Empty,
         );
         (Self(span), method)
@@ -106,8 +107,11 @@ impl RpcSpan {
         &self.0
     }
 
-    pub(crate) fn record_user(&self, sub: &str) {
-        self.0.record("user", sub);
+    pub(crate) fn record_user(&self, sub: &str, preferred_username: Option<&str>) {
+        self.0.record("user_id", sub);
+        if let Some(name) = preferred_username {
+            self.0.record("user_name", name);
+        }
     }
 
     // `Access::name` of the called method.

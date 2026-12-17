@@ -182,7 +182,13 @@ fn access_and_user_are_recorded_on_the_span_for_every_outcome() {
             Some(access),
             "{method}"
         );
-        assert_eq!(capture.field("rpc", "user").as_deref(), user, "{method}");
+        assert_eq!(capture.field("rpc", "user_id").as_deref(), user, "{method}");
+        // `test_token` sets `preferred_username` to the `sub`.
+        assert_eq!(
+            capture.field("rpc", "user_name").as_deref(),
+            user,
+            "{method}"
+        );
     }
 }
 
