@@ -219,7 +219,8 @@ async fn loopback_export_and_probe() {
     const CHILD: &str = "C14_TELEMETRY_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let output = tokio::task::spawn_blocking(|| {
-            Command::new(std::env::current_exe().unwrap())
+            let mut child = Command::new(std::env::current_exe().unwrap());
+            child
                 .args([
                     "--exact",
                     "telemetry::export::loopback_export_and_probe",
@@ -227,9 +228,14 @@ async fn loopback_export_and_probe() {
                 ])
                 .env_clear()
                 .env(CHILD, "1")
-                .env("GRPC_RUNTIME_PROBE", "false")
-                .output()
-                .unwrap()
+                .env("GRPC_RUNTIME_PROBE", "false");
+            // Keep the child's coverage data: under `cargo llvm-cov` the
+            // profile path is passed through this variable, and `env_clear`
+            // would otherwise drop it.
+            if let Some(profile) = std::env::var_os("LLVM_PROFILE_FILE") {
+                child.env("LLVM_PROFILE_FILE", profile);
+            }
+            child.output().unwrap()
         })
         .await
         .unwrap();
