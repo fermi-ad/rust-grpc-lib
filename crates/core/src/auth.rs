@@ -20,10 +20,12 @@
 //!
 //! # Observability
 //!
-//! The gate records `access` and, once a token validates, `user` on the `rpc`
-//! span. A role denial logs a `warn` event on target `rust_grpc_lib::authz`
-//! with `user`, `rpc.service`, `rpc.method`, `required_roles`, `role_mode`
-//! and `remote_addr`. Tokens, other claims and held roles are never logged.
+//! The gate records `access` and, once a token validates, `user_id` (the
+//! `sub` claim) and `user_name` (`preferred_username`, if the token has one)
+//! on the `rpc` span. A role denial logs a `warn` event on target
+//! `rust_grpc_lib::authz` with `user` (the `sub` claim), `rpc.service`,
+//! `rpc.method`, `required_roles`, `role_mode` and `remote_addr`. Tokens,
+//! other claims and held roles are never logged.
 //!
 //! # Re-exports from `rust-auth-lib`
 //!

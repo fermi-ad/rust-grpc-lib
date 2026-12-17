@@ -281,7 +281,7 @@ Every call, health checks and rejections included, gets an INFO span `rpc` on ta
 | `grpc.status` | With the response headers for errors, otherwise at end of stream. `Cancelled` if the response future is dropped before a response (client cancel, timeout); unset after a mid-stream cancel |
 | `latency_ms`, `stream_ms` | Time to response headers; stream duration after them (`stream_ms` is absent after a mid-stream cancel) |
 | `access` | `public`, `authenticated` or `roles`, set by the gate. Absent for health, unparsable paths and unknown methods |
-| `user` | Token `sub`, once a token validates (so present on role denials) |
+| `user_id`, `user_name` | Token `sub` and, if the token carries one, its `preferred_username`; set once a token validates (so present on role denials). Machine tokens often have no `preferred_username`, so `user_name` can be absent while `user_id` is set |
 
 Other log events:
 
