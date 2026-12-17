@@ -8,8 +8,8 @@
 //!    `error`);
 //! 2. records `access` on the [`RpcSpan`];
 //! 3. for a non-public method, validates the bearer token (`Unauthenticated`
-//!    on failure), records `user` and checks the roles (`PermissionDenied`
-//!    and a `warn` event);
+//!    on failure), records `user_id` and `user_name` and checks the roles
+//!    (`PermissionDenied` and a `warn` event);
 //! 4. removes the `authorization` header, whatever the outcome;
 //! 5. rejects the call itself, or inserts [`RpcMethod`] and, if
 //!    authenticated, `Caller`, and calls the inner service.
@@ -104,7 +104,7 @@ impl<S, V: TokenValidator> AuthGate<S, V> {
             .validator
             .validate(token)
             .map_err(|e| Status::unauthenticated(e.to_string()))?;
-        span.record_user(claims.sub());
+        span.record_user(claims.sub(), claims.preferred_username());
 
         if !access.permits(&claims) {
             log_denied(&claims, rpc, access, remote_addr);

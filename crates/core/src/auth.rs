@@ -4,7 +4,7 @@
 //! - **Client** (always compiled): [`ClientJwtInterceptor`] attaches a
 //!   [`TokenProvider`]'s token to every call; [`AuthenticatedClient`] is the
 //!   transport of a client built with `authenticated`.
-//! - **Server** (`server` feature): the handler parameters `RequestContext`
+//! - **Server** (`server` feature): the handler parameters `AuthenticatedContext`
 //!   and `PublicContext` (both dereference to `CallInfo`), and the policy
 //!   types `ServicePolicy`, `PolicyTable`, `Access` and `RoleMode`.
 //!
@@ -20,10 +20,12 @@
 //!
 //! # Observability
 //!
-//! The gate records `access` and, once a token validates, `user` on the `rpc`
-//! span. A role denial logs a `warn` event on target `rust_grpc_lib::authz`
-//! with `user`, `rpc.service`, `rpc.method`, `required_roles`, `role_mode`
-//! and `remote_addr`. Tokens, other claims and held roles are never logged.
+//! The gate records `access` and, once a token validates, `user_id` (the
+//! `sub` claim) and `user_name` (`preferred_username`, if the token has one)
+//! on the `rpc` span. A role denial logs a `warn` event on target
+//! `rust_grpc_lib::authz` with `user` (the `sub` claim), `rpc.service`,
+//! `rpc.method`, `required_roles`, `role_mode` and `remote_addr`. Tokens,
+//! other claims and held roles are never logged.
 //!
 //! # Re-exports from `rust-auth-lib`
 //!
@@ -62,6 +64,6 @@ pub use interceptor::{AuthenticatedClient, ClientJwtInterceptor};
 #[cfg(any(feature = "server", test))]
 pub(crate) use context::RpcSpan;
 #[cfg(any(feature = "server", test))]
-pub use context::{CallInfo, PublicContext, RequestContext, RpcMethod};
+pub use context::{AuthenticatedContext, CallInfo, PublicContext, RpcMethod};
 #[cfg(any(feature = "server", test))]
 pub use policy::{Access, MethodPolicy, PolicyTable, RoleMode, ServicePolicy};
