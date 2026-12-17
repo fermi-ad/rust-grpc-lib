@@ -180,6 +180,10 @@ impl<V: TokenValidator> GrpcServerBuilder<V> {
 
     /// Serves on `addr` until the server fails.
     ///
+    /// The Tokio runtime running this future must have its time driver enabled
+    /// (enabled by default). This is required for the server's timeout and
+    /// graceful-shutdown timers.
+    ///
     /// The success type is [`Infallible`], so `serve(addr).await?` needs no
     /// further handling and `let Err(err) = serve(addr).await;` is
     /// exhaustive.
@@ -199,6 +203,10 @@ impl<V: TokenValidator> GrpcServerBuilder<V> {
     /// Serves on `addr` until `shutdown` completes (for example
     /// `tokio::signal::ctrl_c()` or a cancellation token's `cancelled()`),
     /// then drains gracefully.
+    ///
+    /// The Tokio runtime running this future must have its time driver enabled
+    /// (enabled by default). This is required for the server's timeout and
+    /// graceful-shutdown timers.
     ///
     /// Health flips to `NotServing` before the drain, so load balancers stop
     /// sending traffic while in-flight RPCs finish. Open streams, including
@@ -220,6 +228,10 @@ impl<V: TokenValidator> GrpcServerBuilder<V> {
 
     /// [`serve_with_shutdown`](Self::serve_with_shutdown) on a listener you
     /// already bound. In tests, bind port `0` and read `local_addr()` first.
+    ///
+    /// The Tokio runtime running this future must have its time driver enabled
+    /// (enabled by default). This is required for the server's timeout and
+    /// graceful-shutdown timers.
     ///
     /// # Errors
     ///
