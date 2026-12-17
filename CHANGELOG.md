@@ -7,6 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [8.1.0] — 2026-12-17
+
+Adds server metrics, graceful shutdown on process signals, and a test server harness on top of the 8.0.0 gate. Two items change what 8.0.0 shipped and need attention when upgrading from 8.0.0; see "Changed" and "Migrating from 8.0.0".
+
+### Added
+
+- **Server metrics** (`server`): `TelemetryConfig`, explicit `Telemetry` providers, meters and configurable seconds histograms, plus `.on_call_complete(..)` completion observers. The outermost layer tracks `rpc.server.call.duration` and `rpc.server.active_requests` using bounded wire-method labels; an active provider can also report `runtime.scheduling_delay`. An endpoint enables OTLP/HTTP export; without one the meter is a no-op. `.without_telemetry()` removes call tracking and observation. Providers passed with `.with_caller_owned_telemetry(&telemetry)` are flushed by the caller. `.telemetry_config(..)` overrides `TelemetryConfig::from_env()` for server-owned telemetry, and `.meter()` exposes the server's meter. See [Telemetry](docs/server.md#telemetry).
+- **Graceful shutdown on process signals.** `serve(addr)` drains on SIGTERM/SIGINT on Unix or Ctrl-C on Windows and returns `Ok(())` after the drain. Signal registration failures return the new `ServeError::Signal`. `.without_signal_handling()` disables automatic shutdown signals for `serve` only.
+- **`server::shutdown_signal()`** waits for the default signals in caller-owned shutdown logic.
+- **`.shutdown_grace(duration)`** (30 seconds by default) bounds the drain for every serve method. Expiry force-closes remaining connections and is not an error. Server-owned telemetry then has a separate wait of up to five seconds for flush and shutdown.
+- **Wire method metadata in generated servers.** `generate_protos` now emits a hidden `WireMethods` implementation for each server, used for bounded metric labels.
+- **`testing::InMemoryMetrics` and `testing::TestServer`** (`test-util`). `InMemoryMetrics` provides SDK histogram and counter snapshots and polling helpers. `TestServer` starts a loopback server with a test validator, optional in-memory metrics, and bounded shutdown.
+- **`user_name` on the `rpc` span**: the token's `preferred_username`, when the token has one.
+- **`rust_grpc_lib::telemetry::opentelemetry`**: the OpenTelemetry API, re-exported so consumers need no direct dependency.
+
+### Changed
+
+- **`RequestContext` is renamed `AuthenticatedContext`.** The new name says what the type guarantees (a validated caller) and pairs with `PublicContext`. There is no alias for the old name. This is a source-breaking rename for code written against 8.0.0; see "Migrating from 8.0.0". Everything else about the type is as in 8.0.0: no claims type parameter, `claims` and `message` as the only fields, and the rest reached through `Deref` to `CallInfo`. The compile error for the context on a `#[public]` method now names `AuthenticatedContext`.
+- **`GrpcServerBuilder::serve(addr)` returns `Result<(), ServeError>`** instead of `Result<Infallible, ServeError>`, and can succeed after shutdown. Code that used `let Err(err) = serve(addr).await;` as an exhaustive pattern no longer compiles.
+- **`ServeError` has a new `Signal` variant** (the enum was already `#[non_exhaustive]`).
+- **The `rpc` span records `user_id` and `user_name` instead of `user`.** `user_id` is the token's `sub`. The denial event on target `rust_grpc_lib::authz` keeps its `user` field.
+- **`add_service` requires the `WireMethods` implementation** emitted by `generate_protos`, even with telemetry disabled. Rebuild to regenerate protos, and regenerate any checked-in output. Hand-written tonic servers remain unsupported.
+- **The `server` feature pulls in more dependencies.** It enables the OpenTelemetry metrics stack, reqwest and rustls, and Tokio's `rt`, `signal`, `sync` and `time` features. Client-only builds do not compile this stack.
+- **`serve` and the other serve methods need a Tokio runtime with the time driver enabled** (the default, and included in `enable_all()`). The grace timer is first needed when shutdown begins with connections still open, so a runtime without it can serve normally and then panic during the drain.
+- **`testing::test_token` includes `preferred_username`**, set to the `sub` argument.
+
+### Documentation
+
+- The README is condensed to a quick start, and the guides in `docs/` (`client.md`, `concepts.md`, `server.md`, `testing.md`, `troubleshooting.md`) are rewritten to cover telemetry, shutdown and the test helpers. `docs/troubleshooting.md` notes the timer-runtime requirement.
+- Crate-level and `build_support` rustdoc is condensed; the long guidance now lives in the guides.
+- The `#[public]` documentation no longer calls it "greppable".
+
+### Internal
+
+- `integration_tests` adds `telemetry` (end-to-end server metrics against in-memory collection and a local OTLP/HTTP listener) and two separate test binaries, `tests/shutdown_sigterm.rs` and `tests/shutdown_sigint.rs`, which check graceful shutdown on a real signal, each in its own process because a signal changes the process's handlers. The `trybuild` suite covers every class of compile error; argument errors, server-path errors and the remaining `roles` grammar errors are covered by unit tests only. The compile-fail case `request_context_on_public` is renamed `authenticated_context_on_public`. An unused-dependencies lint in the crate is resolved.
+- `scripts/gen-test-fixtures.sh` generates canonical wire names for servers.
+- The generated-code rewrite in `build_support` adds the `WireMethods` implementation next to each `NamedService` implementation, and is idempotent on repeat passes.
+
+### Migrating from 8.0.0
+
+1. **Rename `RequestContext` to `AuthenticatedContext`** in handler parameters and imports (`rust_grpc_lib::auth::AuthenticatedContext`), and in `RequestContext::for_test(..)` calls (`AuthenticatedContext::for_test(..)`).
+2. **Rebuild** so `generate_protos` regenerates servers with wire method metadata. Regenerate any checked-in generated code.
+3. **If you match on `serve(addr).await`** as `Result<Infallible, _>`, handle `Ok(())`: `serve` now returns after a signal-driven drain. A `ServeError` match needs a wildcard arm for `Signal`.
+4. **Check consumers of the `rpc` span**: `user` is now `user_id`, and `user_name` is new.
+5. **Check the runtime** that runs the server has the time driver enabled.
+
+---
+
 ## [8.0.0] — 2026-12-07
 
 This is a breaking release. Read the migration guide below before upgrading from 7.7.0.
@@ -23,15 +71,14 @@ In 7.7.0, authentication and authorization were wired separately: a JWT layer (`
 - **A single gate enforces access, before any handler runs.** For each call it parses the method from the URI path, looks it up in the table, validates the bearer token and checks the roles. It rejects with `Unauthenticated` (missing or invalid token) or `PermissionDenied` (`"required role not present"`, the same message as 7.7.0). A method that is not in the table, or an unparsable path, is denied with `PermissionDenied` and logged as an `error`. The gate removes the `authorization` header from every call's metadata, public calls included.
 - **Servers are built with `GrpcServer` (`server` feature), and only with it.** `GrpcServer::builder(validator).add_service(FooServer::new, my_impl)`. `add_service` requires `T: ServicePolicy<S>` for the server type `S` the constructor returns, so a service the macro did not process, or a constructor that belongs to a different service, does not compile.
 - **The 7.7.0 server-side auth API is removed**: `validator_into_layer`, `wrap_service`, `JwtValidationLayer`, `JwtValidationService` and the `auth::layer` module. There is no supported way to put a service behind a hand-wired tonic `Server`; serve through `GrpcServer`, which keeps health open (the reason `wrap_service` existed).
-- **Serving and code generation.** `GrpcServerBuilder::serve(addr)` returns `Result<(), ServeError>` and can succeed after shutdown. `add_service` also requires the hidden `WireMethods` implementation emitted by `generate_protos`, even with telemetry disabled. Rebuild to regenerate protos, and regenerate any checked-in output. Hand-written tonic servers are not supported.
-- **Handlers take a context.** `AuthenticatedContext<T>` for `#[roles]` and `#[any_authenticated]` methods, `PublicContext<T>` for `#[public]` ones. A plain `tonic::Request<T>` is no longer accepted in an annotated block, and an `AuthenticatedContext` on a `#[public]` method is a compile error. The macro builds the context; `AuthenticatedContext::try_from_request` and `PublicContext::try_from_request` are `#[doc(hidden)]` and fail closed with `Internal` unless the call came through the gate.
-- **`RequestContext` is renamed `AuthenticatedContext` and changes shape.** The new name says what the type guarantees (a validated caller) and pairs with `PublicContext`. There is no alias for the old name.
-  - It loses its claims type parameter: `RequestContext<T, C = KeycloakClaims>` becomes `AuthenticatedContext<T>`, and the claims are always `KeycloakClaims`. Custom claims types are not supported.
+- **Handlers take a context.** `RequestContext<T>` for `#[roles]` and `#[any_authenticated]` methods, `PublicContext<T>` for `#[public]` ones. A plain `tonic::Request<T>` is no longer accepted in an annotated block, and a `RequestContext` on a `#[public]` method is a compile error. The macro builds the context; `RequestContext::try_from_request` and `PublicContext::try_from_request` are `#[doc(hidden)]` and fail closed with `Internal` unless the call came through the gate.
+- **`RequestContext` changes shape.**
+  - It loses its claims type parameter: `RequestContext<T, C = KeycloakClaims>` becomes `RequestContext<T>`, and the claims are always `KeycloakClaims`. Custom claims types are not supported.
   - Only `claims` and `message` remain fields. `metadata`, `extensions` and `remote_addr` are reached through `Deref` to the new `CallInfo`, read-only (there is no `DerefMut`). `rpc_method: Option<RpcMethod>` becomes `ctx.rpc: RpcMethod`, always present.
   - The validated claims are no longer in the request extensions, and the `authorization` header is no longer in the metadata. Read `ctx.claims`; forward the token with `ctx.token()` or `ctx.forward(..)`.
   - `Debug` prints the token as `<redacted>`.
 - **`auth::extract_token` is removed.** Use `ctx.token()`, `ctx.forward(message)` or `ctx.into_forwarded()`.
-- **The `auth::context`, `auth::interceptor` and `auth::layer` module paths are no longer public.** Every remaining type is exported directly from `rust_grpc_lib::auth` (for example `rust_grpc_lib::auth::ClientJwtInterceptor`, `rust_grpc_lib::auth::AuthenticatedContext`).
+- **The `auth::context`, `auth::interceptor` and `auth::layer` module paths are no longer public.** Every remaining type is exported directly from `rust_grpc_lib::auth` (for example `rust_grpc_lib::auth::ClientJwtInterceptor`, `rust_grpc_lib::auth::RequestContext`).
 - **Client constructors are renamed and always generated.** `#[derive(GrpcClient)]` generates `public(endpoint)`, which sends no token, and `authenticated(endpoint, provider)`, which attaches the provider's token to every request. `from_endpoint_with_provider` becomes `authenticated`. `from_endpoint` and the `GrpcNoAuthClient` derive are removed; `public` replaces them and needs no feature. Because the constructors are inherent associated functions, an RPC whose snake_case name is `public` or `authenticated` collides with them (`E0592`); rename the RPC in the `.proto` file.
 - **Client constructors and `pool::get_channel` return `pool::ChannelError`** instead of `tonic::transport::Error`, and return `Err(ChannelError::Runtime(..))` instead of panicking when called outside a Tokio runtime. The runtime is now checked on every call: in 7.7.0, a call for an endpoint that was already in the pool succeeded outside a runtime, and now it fails with `ChannelError::Runtime`.
 - **The channel pool normalizes its key.** Endpoint strings that differ only by scheme or host case (`HTTP://Host:50051`, `http://host:50051`) or by a lone trailing `/` now share one channel, where 7.7.0 created one channel per distinct string. The shared channel connects to the first string seen. Different ports (default ports are not stripped), userinfo, paths other than `/`, and queries stay separate, and the pool still never evicts entries.
@@ -43,7 +90,7 @@ In 7.7.0, authentication and authorization were wired separately: a JWT layer (`
 - **Generated code and macro output refer only to `::rust_grpc_lib`.** `#[access_controlled_service]`, `#[derive(GrpcClient)]` and the code `generate_protos` writes go through a `#[doc(hidden)]` `rust_grpc_lib::__private` module (not public API), never `::tonic`, `::prost` or `::tonic_prost`. Code generated by 7.7.0 refers to `::tonic` and `::prost`; a rebuild regenerates it, since `build.rs` reruns.
 - **`tonic` and `prost` are part of the public API.** They are re-exported (see Added), so a bump of either to a semver-incompatible version is a breaking change of `rust-grpc-lib`.
 - **Features are reorganized.** There is no default feature set (`default = []`).
-  - `auth` is removed. Its client half (token sources, `ClientJwtInterceptor`, the `rust-auth-lib` re-exports, the channel pool and `GrpcClient`) is always compiled. Its server half (`AuthenticatedContext`, the policy types and the service macros) moves to the new `server` feature. `rust-auth-lib` is no longer optional.
+  - `auth` is removed. Its client half (token sources, `ClientJwtInterceptor`, the `rust-auth-lib` re-exports, the channel pool and `GrpcClient`) is always compiled. Its server half (`RequestContext`, the policy types and the service macros) moves to the new `server` feature. `rust-auth-lib` is no longer optional.
   - `unauthenticated` is removed, because `public` is always generated.
   - `tracing` is removed; `tracing` is always a dependency.
   - `server` (new) enables `GrpcServer`, the contexts, the policy types and the `access_controlled_service`, `roles`, `any_authenticated` and `public` attributes.
@@ -54,16 +101,14 @@ In 7.7.0, authentication and authorization were wired separately: a JWT layer (`
 
 ### Added
 
-- **`GrpcServer`** (`server`): `GrpcServer::builder(validator)`, `.timeout(duration)`, `.add_service(FooServer::new, my_impl)`, and three serve methods that share the `#[non_exhaustive]` error `ServeError`:
-  - `serve(addr) -> Result<(), ServeError>` drains on SIGTERM/SIGINT on Unix or Ctrl-C on Windows and returns `Ok(())` after the drain. Signal registration failures return `ServeError::Signal`. `.without_signal_handling()` disables automatic shutdown signals for this method only.
+- **`GrpcServer`** (`server`): `GrpcServer::builder(validator)`, `.timeout(duration)`, `.add_service(FooServer::new, my_impl)`, and three serve methods that share the `#[non_exhaustive]` error `ServeError` (`Bind`, `Transport`):
+  - `serve(addr) -> Result<Infallible, ServeError>` runs until the server fails.
   - `serve_with_shutdown(addr, signal) -> Result<(), ServeError>` drains gracefully once `signal` completes.
   - `serve_on_listener(listener, signal) -> Result<(), ServeError>` serves on a listener you bound (useful in tests with port `0`); it never returns `ServeError::Bind`.
-  - `server::shutdown_signal()` waits for the default signals in caller-owned shutdown logic. All serve methods use `.shutdown_grace(duration)` (30 seconds by default); expiry force-closes remaining connections and is not an error. Server-owned telemetry then has a separate wait of up to five seconds for flush and shutdown.
-- **Server metrics** (`server`): `TelemetryConfig`, explicit `Telemetry` providers, meters and configurable seconds histograms, plus `.on_call_complete(..)` completion observers. The outermost layer tracks `rpc.server.call.duration` and `rpc.server.active_requests` using bounded wire-method labels; an active provider can also report `runtime.scheduling_delay`. An endpoint enables OTLP/HTTP export; without one the meter is a no-op. `.without_telemetry()` removes call tracking and observation. Providers passed with `.with_caller_owned_telemetry(&telemetry)` are flushed by the caller. See [Telemetry](docs/server.md#telemetry).
 - **Health is built in.** Every `GrpcServer` serves `grpc.health.v1.Health` without a token. The overall service (`""`) and every added service report `Serving` once the server starts, and `NotServing` as soon as the shutdown signal fires, before the drain. A consumer no longer needs `tonic-health`.
-- **Per-RPC tracing is built in.** Every RPC, including health calls and rejections, gets an `rpc` span on target `rust_grpc_lib::trace` with `rpc.system`, `rpc.service`, `rpc.method`, `grpc.status`, `latency_ms`, `stream_ms`, `access` (`public`, `authenticated` or `roles`), `user_id` (the token's `sub`) and `user_name` (its `preferred_username`, when the token has one). The library emits spans and events but never installs a subscriber.
+- **Per-RPC tracing is built in.** Every RPC, including health calls and rejections, gets an `rpc` span on target `rust_grpc_lib::trace` with `rpc.system`, `rpc.service`, `rpc.method`, `grpc.status`, `latency_ms`, `stream_ms`, `access` (`public`, `authenticated` or `roles`) and `user`. The library emits spans and events but never installs a subscriber.
 - **A denial event.** A role denial emits a `warn` on target `rust_grpc_lib::authz` with `user`, `rpc.service` (the full service name, for example `services.example.ExampleDB`), `rpc.method` (the proto name, for example `getEndPointOne`), `required_roles`, `role_mode` and `remote_addr`. It never logs the token, other claims or the roles the caller holds.
-- **`#[public]` and `PublicContext<T>`**: the one way to open a method. `PublicContext` has the message and the call details and nothing that implies a verified caller. A public method gets no claims even if the caller sent a token (optional authentication is not supported).
+- **`#[public]` and `PublicContext<T>`**: the one, greppable way to open a method. `PublicContext` has the message and the call details and nothing that implies a verified caller. A public method gets no claims even if the caller sent a token (optional authentication is not supported).
 - **`#[any_authenticated]`**: any caller with a valid token, no role needed.
 - **Typed roles.** `#[roles(any(..))]` and `#[roles(all(..))]` accept a path to a `&str` constant (`roles::OPERATOR`) as well as a string literal, and the two can be mixed. An empty list is a compile error.
 - **`CallInfo`**, which both contexts dereference to: `rpc`, `remote_addr`, `metadata`, `extensions`, `span()` and `instrument(future)`, which runs a future (for example a `tokio::spawn`ed task) inside the RPC span.
@@ -76,11 +121,10 @@ In 7.7.0, authentication and authorization were wired separately: a JWT layer (`
 - **`rust_grpc_lib::tonic`, `rust_grpc_lib::prost` and `rust_grpc_lib::async_trait`**: re-exports of the exact `tonic` and `prost` this crate is built against (0.14), and of tonic's `async_trait` attribute. They need no feature.
 - **`rust_grpc_lib::testing`** (`test-util`), a new module:
   - Tokens: `test_validator(kid)`, `test_token(kid, sub, roles)`, `expired_test_token(..)`, `claims_with_roles(sub, roles)`, and the `rust-auth-lib` `test_fixtures` / `KeycloakClaimsBuilder` re-exports.
-  - Calling a handler directly: `authenticated_request(message, claims)` and `public_request(message)` build the request an annotated handler expects. `AuthenticatedContext::for_test(claims, message)` and `PublicContext::for_test(message)` build a context, with `with_rpc`, `with_remote_addr`, `with_metadata` and `with_extension` builders.
+  - Calling a handler directly: `authenticated_request(message, claims)` and `public_request(message)` build the request an annotated handler expects. `RequestContext::for_test(claims, message)` and `PublicContext::for_test(message)` build a context, with `with_rpc`, `with_remote_addr`, `with_metadata` and `with_extension` builders.
   - Live-server conformance: `assert_policy_table_conforms(channel, FooServer::<Impl>::new)` checks every method in the policy table (public methods are reachable without a token; every other method answers `Unauthenticated` to no token and to an invalid one). `assert_service_conforms(channel, constructor, &["methodName", ..])` does the same against a list you write, so it also catches a listed method missing from the table. `assert_all_rpcs_require_auth`, `assert_all_rpcs_require_role` and `call_rpc` work on raw paths.
   - Health: `health_status(channel, service)` and `health_watch(channel, service)`, with `ServingStatus` and a `StreamExt` re-export, so tests need no `tonic-health` or `futures-util`.
   - Spans: `capture_spans()` returns a `SpanCapture` of the `rpc` spans for assertions.
-  - Metrics and live servers: `InMemoryMetrics` provides SDK histogram and counter snapshots and polling helpers. `TestServer` starts a loopback server with a test validator, optional in-memory metrics, and bounded shutdown.
 - **Guides** in `docs/`: `concepts.md` (a glossary and architecture overview: the request flow, the gate, the policy table, contexts, claims, realm roles, token providers and validators, and common mistakes), `server.md`, `client.md`, `testing.md` and `troubleshooting.md`. The README is shortened to a quick start that links to them, and to the [service template](https://github.com/fermi-ad/rust-grpc-service-template) for a runnable example.
 
 ### Fixed
@@ -97,9 +141,8 @@ In 7.7.0, authentication and authorization were wired separately: a JWT layer (`
 ### Internal
 
 - `grpc-macro` 0.3.0: the single `lib.rs` is split into `client` (the `GrpcClient` derive) and `service` (`args`, `async_trait_order`, `policy`, `request_param`, `roles`), each with unit tests. `rust-grpc-lib` is a dev-dependency for its doctests only.
-- `integration_tests` 0.2.0: `integration_round_trip`, `keycloak_authenticated_service_macro` and `per_service_auth` are replaced by `access_gate` (live-server tests of public methods, rejections that never reach the handler, the header scrub, spans and denial logs, an unlisted method, the conformance helpers, and forwarding through a second in-process server), `access_controlled_service_macro`, `method_name_matching`, `server_builder`, `telemetry` (end-to-end server metrics against in-memory collection and a local OTLP/HTTP listener) and `trace_layer`. Two separate test binaries, `tests/shutdown_sigterm.rs` and `tests/shutdown_sigint.rs`, check graceful shutdown on a real signal, each in its own process because a signal changes the process's handlers. A new `trybuild` suite covers every class of compile error above; argument errors, server-path errors and the remaining `roles` grammar errors are covered by unit tests only. The crate now stands in for a minimal consumer: it depends on `rust-grpc-lib` (`test-util`, `server`), `tokio`, `tracing`, `tracing-subscriber` and `trybuild` only.
-- `scripts/gen-test-fixtures.sh` generates the fixtures through `build_support` with the workspace `Cargo.lock`, so they match what consumers get from `generate_protos`. The generator emits canonical wire names for servers.
-- The `server` feature adds the OpenTelemetry metrics stack, reqwest and rustls. The OpenTelemetry API is re-exported at `rust_grpc_lib::telemetry::opentelemetry`; consumers need no direct dependency. Client-only builds do not compile this stack.
+- `integration_tests` 0.2.0: `integration_round_trip`, `keycloak_authenticated_service_macro` and `per_service_auth` are replaced by `access_gate` (live-server tests of public methods, rejections that never reach the handler, the header scrub, spans and denial logs, an unlisted method, the conformance helpers, and forwarding through a second in-process server), `access_controlled_service_macro`, `method_name_matching`, `server_builder` and `trace_layer`. A new `trybuild` suite covers every compile error above. The crate now stands in for a minimal consumer: it depends on `rust-grpc-lib` (`test-util`, `server`), `tokio`, `tracing`, `tracing-subscriber` and `trybuild` only.
+- `scripts/gen-test-fixtures.sh` generates the fixtures through `build_support` with the workspace `Cargo.lock`, so they match what consumers get from `generate_protos`.
 
 ### Migration guide (from 7.X)
 
@@ -116,7 +159,7 @@ In 7.7.0, authentication and authorization were wired separately: a JWT layer (`
    - Methods that must be reachable without a token (in 7.7.0, a service you served without the layer or `wrap_service`) get `#[public]`.
    - Helper methods that are not RPC handlers cannot carry a policy; move them to a separate, unannotated `impl` block.
 5. **Change the handler parameter to a context.**
-   - `request: Request<T>` becomes `ctx: AuthenticatedContext<T>`, or `ctx: PublicContext<T>` on a `#[public]` method. `RequestContext<T, KeycloakClaims>` becomes `AuthenticatedContext<T>`.
+   - `request: Request<T>` becomes `ctx: RequestContext<T>`, or `ctx: PublicContext<T>` on a `#[public]` method. `RequestContext<T, KeycloakClaims>` becomes `RequestContext<T>`.
    - Replace `request.into_inner()` with `ctx.message`, and `request.metadata()` / `request.extensions()` / `request.remote_addr()` with `ctx.metadata` / `ctx.extensions` / `ctx.remote_addr`.
    - Delete `let ctx = RequestContext::try_from_request(request)?;` lines; the macro writes that for you.
    - Replace `ctx.rpc_method` (an `Option`) with `ctx.rpc`.
@@ -138,15 +181,15 @@ In 7.7.0, authentication and authorization were wired separately: a JWT layer (`
        .serve(addr)
        .await?;
    ```
-   `validator` is an `Arc<impl TokenValidator>`, for example `Arc::new(KeyValidator::new(config)?)`. Health is added and reported for you; drop your `health_reporter` and `set_serving` calls. A global `Server::builder().layer(validator_into_layer(..))` is replaced the same way. Rebuild using the updated `build` dependency so the generated servers include wire-method metadata. `serve` handles the default process signals, drains, and returns `Ok(())` on shutdown. Use `serve_with_shutdown(addr, signal)` for your own trigger, or `server::shutdown_signal()` to wait for the default signals in your own shutdown logic. Budget the drain grace plus up to five seconds for server-owned telemetry if export is configured.
+   `validator` is an `Arc<impl TokenValidator>`, for example `Arc::new(KeyValidator::new(config)?)`. Health is added and reported for you; drop your `health_reporter` and `set_serving` calls. A global `Server::builder().layer(validator_into_layer(..))` is replaced the same way. Use `serve_with_shutdown(addr, signal)` for a graceful drain.
 7. **Forward credentials with the context.** Replace `extract_token(&request)?` with `ctx.token()`, for example `FooClient::authenticated(url, ctx.token())?`. To pass the caller's message and token on, use `downstream.call(ctx.into_forwarded())`, or `ctx.forward(other_message)` for a different message.
 8. **Rename the client constructors.** `FooClient::from_endpoint_with_provider(url, provider)` becomes `FooClient::authenticated(url, provider)`, and `FooClient::from_endpoint(url)` becomes `FooClient::public(url)`. Delete any hand-written `#[derive(GrpcNoAuthClient)]`. Both constructors (and `pool::get_channel`) return `Result<_, pool::ChannelError>`: `?` into `Box<dyn Error>` keeps working, but code that named or matched `tonic::transport::Error` for these calls uses `ChannelError` (an invalid endpoint is `ChannelError::Transport`). A type spelled `FooClient<InterceptedService<Channel, ClientJwtInterceptor<P>>>` can become `FooClient<AuthenticatedClient<P>>`. If an RPC's snake_case name is `public` or `authenticated`, rename it in the `.proto` file.
    - Build every client inside a Tokio runtime, even for an endpoint that is already pooled; outside one, the call now returns `ChannelError::Runtime`.
    - Endpoint strings that differ only by scheme or host case, or by a trailing `/`, now share one channel. If you relied on separate channels for them, for example to apply different keep-alive settings, use endpoints that stay distinct.
-9. **Update imports from `auth` submodules.** `rust_grpc_lib::auth::context::RequestContext` becomes `rust_grpc_lib::auth::AuthenticatedContext` (renamed, see above). `rust_grpc_lib::auth::interceptor::ClientJwtInterceptor` and similar become `rust_grpc_lib::auth::ClientJwtInterceptor`.
+9. **Update imports from `auth` submodules.** `rust_grpc_lib::auth::context::RequestContext`, `rust_grpc_lib::auth::interceptor::ClientJwtInterceptor` and similar become `rust_grpc_lib::auth::RequestContext`, `rust_grpc_lib::auth::ClientJwtInterceptor`.
 10. **Update the tests.**
     - Replace hand-rolled JWT fixtures with `testing::test_validator(kid)` and `testing::test_token(kid, sub, roles)`, and start test servers with `GrpcServer::builder(test_validator(kid))...serve_on_listener(listener, shutdown)`.
-    - To call a handler directly, pass `testing::authenticated_request(message, claims)` or `testing::public_request(message)`; a raw `Request` without them is rejected with `Internal`. Code that takes a context directly can use `AuthenticatedContext::for_test(claims, message)` or `PublicContext::for_test(message)`.
+    - To call a handler directly, pass `testing::authenticated_request(message, claims)` or `testing::public_request(message)`; a raw `Request` without them is rejected with `Internal`. Code that takes a context directly can use `RequestContext::for_test(claims, message)` or `PublicContext::for_test(message)`.
     - Replace hand-built `HealthClient` checks with `testing::health_status(channel, "")` or `health_watch(..)`.
     - Add `testing::assert_policy_table_conforms(channel, FooServer::<Impl>::new)` to check that the live server enforces the declared policies.
 
