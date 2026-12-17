@@ -164,6 +164,13 @@ impl<T> AuthenticatedContext<T> {
         self.claims.sub()
     }
 
+    /// The human-readable username (`preferred_username` claim), or `None`
+    /// if the token has none. Use [`sub`](Self::sub) to identify the caller;
+    /// the username is for display and logging.
+    pub fn preferred_username(&self) -> Option<&str> {
+        self.claims.preferred_username()
+    }
+
     /// The token expiry (`exp` claim) as seconds since the Unix epoch.
     pub fn exp_unix(&self) -> u64 {
         self.claims.exp_unix()

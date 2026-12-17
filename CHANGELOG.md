@@ -22,6 +22,7 @@ Adds server metrics, graceful shutdown on process signals, and a test server har
 - **Wire method metadata in generated servers.** `generate_protos` now emits a hidden `WireMethods` implementation for each server, used for bounded metric labels.
 - **`testing::InMemoryMetrics` and `testing::TestServer`** (`test-util`). `InMemoryMetrics` provides SDK histogram and counter snapshots and polling helpers. `TestServer` starts a loopback server with a test validator, optional in-memory metrics, and bounded shutdown.
 - **`user_name` on the `rpc` span**: the token's `preferred_username`, when the token has one.
+- **`AuthenticatedContext::preferred_username()`** returns the token's `preferred_username` claim, or `None` if the token has none.
 - **`rust_grpc_lib::telemetry::opentelemetry`**: the OpenTelemetry API, re-exported so consumers need no direct dependency.
 
 ### Changed (breaking)

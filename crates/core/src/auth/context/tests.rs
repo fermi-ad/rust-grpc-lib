@@ -54,6 +54,24 @@ fn a_caller_builds_the_context() {
 }
 
 #[test]
+fn the_context_exposes_the_preferred_username_when_the_token_has_one() {
+    let claims = crate::testing::KeycloakClaimsBuilder::new("test-sub")
+        .preferred_username("alice")
+        .build();
+
+    let ctx = AuthenticatedContext::for_test(claims, ());
+
+    assert_eq!(ctx.preferred_username(), Some("alice"));
+}
+
+#[test]
+fn the_preferred_username_is_none_when_the_token_has_none() {
+    let ctx = AuthenticatedContext::for_test(claims_with_roles("test-sub", &[]), ());
+
+    assert_eq!(ctx.preferred_username(), None);
+}
+
+#[test]
 fn a_missing_caller_fails_closed_with_a_generic_message() {
     let err = AuthenticatedContext::<String>::try_from_request(public("hello".to_string()))
         .expect_err("must fail closed without a caller");
