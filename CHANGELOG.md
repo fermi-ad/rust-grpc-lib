@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
-## [8.1.0] — 2026-12-17
+## [9.0.0] — 2026-12-17
 
-Adds server metrics, graceful shutdown on process signals, and a test server harness on top of the 8.0.0 gate. Two items change what 8.0.0 shipped and need attention when upgrading from 8.0.0; see "Changed" and "Migrating from 8.0.0".
+This is a breaking release. Read "Migrating from 8.0.0" below before upgrading.
+
+Adds server metrics, graceful shutdown on process signals, and a test server harness on top of the 8.0.0 gate. Several items change what 8.0.0 shipped: the `RequestContext` rename, the return type of `serve`, the `WireMethods` requirement on `add_service`, and the `rpc` span fields; see "Changed (breaking)".
 
 ### Added
 
@@ -22,7 +24,7 @@ Adds server metrics, graceful shutdown on process signals, and a test server har
 - **`user_name` on the `rpc` span**: the token's `preferred_username`, when the token has one.
 - **`rust_grpc_lib::telemetry::opentelemetry`**: the OpenTelemetry API, re-exported so consumers need no direct dependency.
 
-### Changed
+### Changed (breaking)
 
 - **`RequestContext` is renamed `AuthenticatedContext`.** The new name says what the type guarantees (a validated caller) and pairs with `PublicContext`. There is no alias for the old name. This is a source-breaking rename for code written against 8.0.0; see "Migrating from 8.0.0". Everything else about the type is as in 8.0.0: no claims type parameter, `claims` and `message` as the only fields, and the rest reached through `Deref` to `CallInfo`. The compile error for the context on a `#[public]` method now names `AuthenticatedContext`.
 - **`GrpcServerBuilder::serve(addr)` returns `Result<(), ServeError>`** instead of `Result<Infallible, ServeError>`, and can succeed after shutdown. Code that used `let Err(err) = serve(addr).await;` as an exhaustive pattern no longer compiles.

@@ -6,19 +6,21 @@ Authenticated gRPC for Fermilab controls services, built on [tonic](https://docs
 
 The crate is distributed by git tag, not crates.io, and needs Rust 1.88+ (edition 2024, let-chains). No feature is on by default.
 
+Replace `<VERSION>` with the release tag you are targeting (see the [CHANGELOG](CHANGELOG.md)), and use the same tag in every entry.
+
 ```toml
 [dependencies]
 # `jwks-url` lets the validator fetch keys from AUTH_JWKS_URL; drop it if you load keys from a file.
-rust-grpc-lib = { git = "https://github.com/fermi-ad/rust-grpc-lib", tag = "v8.0.0", features = ["server", "jwks-url"] }
+rust-grpc-lib = { git = "https://github.com/fermi-ad/rust-grpc-lib", tag = "v<VERSION>", features = ["server", "jwks-url"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
 
 [build-dependencies]
-rust-grpc-lib = { git = "https://github.com/fermi-ad/rust-grpc-lib", tag = "v8.0.0", features = ["build"] }
+rust-grpc-lib = { git = "https://github.com/fermi-ad/rust-grpc-lib", tag = "v<VERSION>", features = ["build"] }
 
 [dev-dependencies]
-rust-grpc-lib = { git = "https://github.com/fermi-ad/rust-grpc-lib", tag = "v8.0.0", features = ["test-util"] }
+rust-grpc-lib = { git = "https://github.com/fermi-ad/rust-grpc-lib", tag = "v<VERSION>", features = ["test-util"] }
 ```
 
 A client-only crate drops `server` and `jwks-url` and needs just `rust-grpc-lib` and `tokio`. Do not add `tonic`, `prost` or `async-trait` and do not rename the dependency; use the re-exports `rust_grpc_lib::tonic`, `rust_grpc_lib::prost` and `#[rust_grpc_lib::async_trait]`. `test-util` ships a publicly known key: dev-dependencies only. Details: [Adding the dependency](docs/server.md#adding-the-dependency).
