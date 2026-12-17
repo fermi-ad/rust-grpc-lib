@@ -149,7 +149,8 @@ async fn a_public_method_is_reachable_without_a_token_and_still_has_a_method_and
     let span = rpc_span(&capture, "getEndPointTwo");
     assert_eq!(span.field("access"), Some("public"));
     assert_eq!(span.field("grpc.status"), Some("Ok"));
-    assert!(!span.has_field("user"), "nobody is authenticated");
+    assert!(!span.has_field("user_id"), "nobody is authenticated");
+    assert!(!span.has_field("user_name"), "nobody is authenticated");
 }
 
 #[tokio::test]
@@ -277,16 +278,18 @@ async fn access_and_user_are_on_the_span_for_every_outcome() {
     assert_eq!(admitted.field("user_name"), Some(TEST_USER));
     assert_eq!(admitted.field("grpc.status"), Some("Ok"));
 
+    // The gate records the caller before it checks roles, so a denied call
+    // still names who was denied.
     let denied = &spans[2];
     assert_eq!(denied.field("access"), Some("roles"));
-    assert_eq!(admitted.field("user_id"), Some(TEST_USER));
-    assert_eq!(admitted.field("user_name"), Some(TEST_USER));
+    assert_eq!(denied.field("user_id"), Some(TEST_USER));
+    assert_eq!(denied.field("user_name"), Some(TEST_USER));
     assert_eq!(denied.field("grpc.status"), Some("PermissionDenied"));
 
     let anonymous = &spans[3];
     assert_eq!(anonymous.field("access"), Some("roles"));
-    assert_eq!(admitted.field("user_id"), Some(TEST_USER));
-    assert_eq!(admitted.field("user_name"), Some(TEST_USER));
+    assert!(!anonymous.has_field("user_id"));
+    assert!(!anonymous.has_field("user_name"));
     assert_eq!(anonymous.field("grpc.status"), Some("Unauthenticated"));
 }
 
