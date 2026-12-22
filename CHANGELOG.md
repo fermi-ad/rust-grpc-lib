@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [9.1.0] — 2026-12-22
+
+### Changed
+
+- **Updated the pin of interface-definitions.** Add new RPC and messages in DevDB API
+
+---
+
 ## [9.0.0] — 2026-12-17
 
 This is a breaking release. Read "Migrating from 8.0.0" below before upgrading.
