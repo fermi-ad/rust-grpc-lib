@@ -82,6 +82,10 @@ impl Telemetry {
     }
 
     /// Whether a real provider is running, as opposed to a no-op meter.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the internal lifecycle lock was poisoned by a panic in another thread.
     #[must_use = "this only reports whether the provider is active"]
     pub fn is_enabled(&self) -> bool {
         self.inner

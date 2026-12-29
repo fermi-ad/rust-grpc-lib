@@ -209,8 +209,10 @@ fn default_service_name() -> String {
         .ok()
         .as_deref()
         .and_then(Path::file_name)
-        .map(|name| format!("unknown_service:{}", name.to_string_lossy()))
-        .unwrap_or_else(|| String::from("unknown_service"))
+        .map_or_else(
+            || String::from("unknown_service"),
+            |name| format!("unknown_service:{}", name.to_string_lossy()),
+        )
 }
 
 fn resource_service_name(attributes: &str) -> Option<String> {

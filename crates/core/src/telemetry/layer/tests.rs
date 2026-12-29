@@ -85,7 +85,7 @@ fn tracker() -> (CallLayer, Collector) {
         &Telemetry::start(TelemetryConfig::default()),
         labels,
         Some(Arc::new(move |summary| {
-            observed.0.lock().unwrap().push(*summary)
+            observed.0.lock().unwrap().push(*summary);
         })),
         watch::channel(()).1,
     );

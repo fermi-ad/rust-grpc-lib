@@ -15,7 +15,7 @@ fn transfer_preserves_start_time_and_only_one_terminal_status() {
     let recorder = Arc::new(CallRecorder::new(
         &Telemetry::start(TelemetryConfig::default()),
         Some(Arc::new(move |summary| {
-            observed.lock().unwrap().push(*summary)
+            observed.lock().unwrap().push(*summary);
         })),
         watch::channel(()).1,
     ));
@@ -23,7 +23,7 @@ fn transfer_preserves_start_time_and_only_one_terminal_status() {
     let mut future = CompletionGuard::new(
         recorder,
         Some("pkg.Service/Method"),
-        Instant::now() - elapsed,
+        Instant::now().checked_sub(elapsed).unwrap(),
     );
     let mut body = future.take_completion();
     drop(future);

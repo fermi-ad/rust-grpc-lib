@@ -99,10 +99,10 @@ pub(super) async fn flush_and_shutdown_provider(shutdown_tx: ProviderShutdownSen
     match tokio::time::timeout(SHUTDOWN_TIMEOUT, result).await {
         Ok(Ok(true)) => {}
         Ok(Ok(false) | Err(_)) => {
-            tracing::warn!(target: LOG_TARGET, "telemetry flush or shutdown failed")
+            tracing::warn!(target: LOG_TARGET, "telemetry flush or shutdown failed");
         }
         Err(_) => {
-            tracing::warn!(target: LOG_TARGET, "telemetry shutdown timed out after five seconds")
+            tracing::warn!(target: LOG_TARGET, "telemetry shutdown timed out after five seconds");
         }
     }
 }

@@ -5,7 +5,7 @@ use super::*;
 use opentelemetry::Value;
 use opentelemetry_sdk::metrics::{
     InMemoryMetricExporter, PeriodicReader,
-    data::{AggregatedMetrics, MetricData},
+    data::{AggregatedMetrics, Metric, MetricData, ScopeMetrics},
 };
 use tokio::{sync::oneshot, time::timeout};
 use tonic::codegen::http::uri::PathAndQuery;
@@ -186,7 +186,7 @@ async fn shutdown_grace_starts_at_signal_and_cancels_streams_before_flushing() {
     let metric = |name| {
         exports[0]
             .scope_metrics()
-            .flat_map(|scope| scope.metrics())
+            .flat_map(ScopeMetrics::metrics)
             .find(|metric| metric.name() == name)
             .unwrap()
             .data()
@@ -412,7 +412,7 @@ async fn automatic_telemetry_flushes_call_metrics_and_the_pre_serve_meter() {
     let metric = |name| {
         exports[0]
             .scope_metrics()
-            .flat_map(|scope| scope.metrics())
+            .flat_map(ScopeMetrics::metrics)
             .find(|metric| metric.name() == name)
             .unwrap()
             .data()
@@ -504,8 +504,8 @@ async fn server_leaves_shared_telemetry_running_and_off_meter_exports_nothing() 
     for export in &exports {
         let names: Vec<_> = export
             .scope_metrics()
-            .flat_map(|scope| scope.metrics())
-            .map(|metric| metric.name())
+            .flat_map(ScopeMetrics::metrics)
+            .map(Metric::name)
             .collect();
         assert_eq!(names, ["test.shared"]);
     }

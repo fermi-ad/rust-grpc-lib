@@ -60,7 +60,7 @@ mod service;
 /// # Name collisions
 ///
 /// The constructors are inherent associated functions, so an RPC whose
-/// snake_case method name is `public` or `authenticated` collides with them
+/// `snake_case` method name is `public` or `authenticated` collides with them
 /// (`E0592`, duplicate definitions). Rename the RPC in the `.proto` file.
 #[proc_macro_derive(GrpcClient)]
 pub fn grpc_client_derive(input: TokenStream) -> TokenStream {

@@ -2,7 +2,7 @@
 
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, PoisonError, Weak},
     time::Duration,
 };
 
@@ -11,7 +11,9 @@ use opentelemetry_sdk::{
     error::OTelSdkResult,
     metrics::{
         InstrumentKind, ManualReader, Pipeline, Temporality,
-        data::{AggregatedMetrics, Histogram, Metric, MetricData, ResourceMetrics, Sum},
+        data::{
+            AggregatedMetrics, Histogram, Metric, MetricData, ResourceMetrics, ScopeMetrics, Sum,
+        },
         reader::MetricReader,
     },
 };
@@ -72,6 +74,10 @@ pub struct CounterSnapshot {
 
 impl InMemoryMetrics {
     /// Reads no exporter settings and needs no runtime.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the in-memory telemetry pipeline fails to start.
     #[must_use = "keep the in-memory pipeline to inspect its metrics"]
     pub fn new() -> Self {
         let reader = SnapshotReader::default();
@@ -128,9 +134,17 @@ impl InMemoryMetrics {
                         points.extend(counter_points(data, |n| n));
                     }
                     AggregatedMetrics::U64(MetricData::Sum(data)) => {
+                        #[expect(
+                            clippy::cast_precision_loss,
+                            reason = "`CounterSnapshot::value` is documented as `f64`, which may round large counts"
+                        )]
                         points.extend(counter_points(data, |n| n as f64));
                     }
                     AggregatedMetrics::I64(MetricData::Sum(data)) => {
+                        #[expect(
+                            clippy::cast_precision_loss,
+                            reason = "`CounterSnapshot::value` is documented as `f64`, which may round large counts"
+                        )]
                         points.extend(counter_points(data, |n| n as f64));
                     }
                     _ => {}
@@ -224,7 +238,7 @@ impl SnapshotReader {
             .0
             .final_metrics
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(PoisonError::into_inner);
         if let Some(metrics) = final_metrics.as_ref() {
             return inspect(metrics);
         }
@@ -253,7 +267,7 @@ impl MetricReader for SnapshotReader {
             .0
             .final_metrics
             .lock()
-            .unwrap_or_else(|e| e.into_inner());
+            .unwrap_or_else(PoisonError::into_inner);
         let mut metrics = ResourceMetrics::default();
         let collected = self.collect(&mut metrics);
         *final_metrics = Some(metrics);
@@ -266,7 +280,7 @@ impl MetricReader for SnapshotReader {
 }
 
 fn iter_metrics(snapshot: &ResourceMetrics) -> impl Iterator<Item = &Metric> {
-    snapshot.scope_metrics().flat_map(|scope| scope.metrics())
+    snapshot.scope_metrics().flat_map(ScopeMetrics::metrics)
 }
 
 fn histogram_points<'a, T: Copy + 'a>(

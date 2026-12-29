@@ -10,6 +10,7 @@ use std::task::{Context, Poll};
 use rust_grpc_lib::__private::tonic_prost::ProstCodec;
 use rust_grpc_lib::prost::Message;
 use rust_grpc_lib::telemetry::{DEFAULT_DURATION_BUCKET_BOUNDS_SECONDS, Telemetry};
+use rust_grpc_lib::testing::HistogramSnapshot;
 use rust_grpc_lib::tonic::body::Body as GrpcBody;
 use rust_grpc_lib::tonic::codegen::{Body, BoxFuture, Service, StdError, http};
 use rust_grpc_lib::tonic::server::{Grpc, NamedService, UnaryService};
@@ -229,12 +230,12 @@ struct ExportHandler(UnboundedSender<Export>);
 
 impl UnaryService<Export> for ExportHandler {
     type Response = ExportResponse;
-    type Future = Ready<Result<rust_grpc_lib::tonic::Response<ExportResponse>, Status>>;
+    type Future = Ready<Result<Response<ExportResponse>, Status>>;
 
     fn call(&mut self, request: Request<Export>) -> Self::Future {
         // The receiver is gone only after the test stopped reading.
         let _ = self.0.send(request.into_inner());
-        ready(Ok(rust_grpc_lib::tonic::Response::new(ExportResponse {})))
+        ready(Ok(Response::new(ExportResponse {})))
     }
 }
 
@@ -328,9 +329,9 @@ async fn no_endpoint_and_opt_outs() {
     }
     collector.assert_no_export();
     for metric in [CALL, PROBE] {
-        assert!(in_memory.histograms(metric).is_empty());
+        assert_eq!(in_memory.histograms(metric), [] as [HistogramSnapshot; 0]);
     }
-    assert!(in_memory.counters(COUNTER).is_empty());
+    assert_eq!(in_memory.counters(COUNTER), [] as [CounterSnapshot; 0]);
     shared.shutdown().await;
 }
 

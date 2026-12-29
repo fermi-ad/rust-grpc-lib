@@ -75,11 +75,13 @@ impl TestServer {
     }
 
     /// The IPv4 loopback address the server is bound to.
+    #[must_use = "the address is returned, not used anywhere"]
     pub fn addr(&self) -> SocketAddr {
         self.addr
     }
 
     /// The `http://` URL to connect a generated client to.
+    #[must_use = "the URL is returned, not used anywhere"]
     pub fn url(&self) -> &str {
         &self.url
     }
@@ -93,6 +95,7 @@ impl TestServer {
     /// # Panics
     ///
     /// If [`TestServerBuilder::with_metrics`] was not selected.
+    #[must_use = "the metrics handle is returned, not used anywhere"]
     pub fn metrics(&self) -> &InMemoryMetrics {
         self.metrics
             .as_ref()
@@ -219,7 +222,7 @@ impl TestServerBuilder {
                 Ok(Ok(ServingStatus::Serving)) => {},
                 Ok(Ok(status)) => panic!("TestServer at {} is not serving: {status:?}", server.url),
                 Ok(Err(error)) => panic!("TestServer at {} readiness check failed: {error}", server.url),
-                Err(_) => panic!("TestServer at {} was not ready within {STARTUP_TIMEOUT:?}", server.url),
+                Err(elapsed) => panic!("TestServer at {} was not ready within {STARTUP_TIMEOUT:?}: {elapsed}", server.url),
             }
         }
         server

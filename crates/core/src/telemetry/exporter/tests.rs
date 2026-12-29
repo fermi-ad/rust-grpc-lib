@@ -184,7 +184,12 @@ async fn timeout_returns_while_flush_is_blocked_and_shutdown_continues() {
     let mut shutdown = Box::pin(telemetry.shutdown());
     assert!(futures_util::poll!(&mut shutdown).is_pending());
     entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
-    tokio::time::advance(SHUTDOWN_TIMEOUT - Duration::from_millis(1)).await;
+    tokio::time::advance(
+        SHUTDOWN_TIMEOUT
+            .checked_sub(Duration::from_millis(1))
+            .unwrap(),
+    )
+    .await;
     assert!(futures_util::poll!(&mut shutdown).is_pending());
     clone.shutdown().await;
     shutdown.await;
