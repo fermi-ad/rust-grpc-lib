@@ -1,6 +1,6 @@
 [package]
 name = "rust-grpc-lib"
-version = "9.1.0"
+version = "10.0.0"
 description = "A library to encapsulate the Fermilab-specific gRPC interface generation and transport logic for Rust projects"
 repository = "https://github.com/fermi-ad/rust-grpc-lib"
 edition = "2024"
@@ -38,40 +38,43 @@ server = [
     "tokio/signal",
     "tokio/sync",
     "tokio/time",
+    "tonic/tls-native-roots",
     "tower/util",
 ]
 
 [dependencies]
+futures-util = { version = "0.3", default-features = false, optional = true }
 grpc-macro = { path = "../grpc_macro" }
-rust-auth-lib = { git = "https://github.com/fermi-ad/rust-auth-lib", tag = "v0.4.0" }
+http-body = { version = "1", optional = true }
+jsonwebtoken = { version = "11", optional = true }
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"], optional = true }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["experimental_metrics_custom_reader", "rt-tokio"], optional = true }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "metrics", "tls-aws-lc"], optional = true }
+pin-project-lite = { version = "0.2", optional = true }
+prost = "0.14"
 protoc-bin-vendored = { version = "3", optional = true }
+regex = { version = "1", optional = true }
+rust-auth-lib = { git = "https://github.com/fermi-ad/rust-auth-lib", tag = "v0.4.0" }
 rust-env-var-lib = { git = "https://github.com/fermi-ad/rust-env-var-lib", tag = "v1.2.0" }
-tonic = { version = "0.14", features = ["transport"] }
-tracing = "0.1"
+serde_json = { version = "1", optional = true }
 tokio = { version = "1", default-features = false, features = ["net"] }
+tonic = { version = "0.14", features = ["transport"] }
 tonic-health = { version = "0.14", optional = true }
 tonic-prost = "0.14"
-prost = "0.14"
-jsonwebtoken = { version = "11", optional = true }
-serde_json = { version = "1", optional = true }
 tonic-prost-build = { version = "0.14", optional = true }
-regex = { version = "1", optional = true }
-tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"], optional = true }
-futures-util = { version = "0.3", default-features = false, optional = true }
-pin-project-lite = { version = "0.2", optional = true }
 tower = { version = "0.5", default-features = false, optional = true }
 tower-http = { version = "0.6", default-features = false, features = ["trace"], optional = true }
-http-body = { version = "1", optional = true }
-opentelemetry = { version = "=0.33.1", default-features = false, features = ["metrics"], optional = true }
-# Exposes the MetricReader trait for the shared provider constructor; implies metrics.
-opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["experimental_metrics_custom_reader"], optional = true }
-opentelemetry-otlp = { version = "=0.33.1", default-features = false, features = ["http-proto", "metrics", "reqwest-blocking-client", "reqwest-rustls"], optional = true }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry"], optional = true }
 
 [dev-dependencies]
 http-body = "1"
-opentelemetry = { version = "=0.33.1", default-features = false, features = ["metrics"] }
-opentelemetry_sdk = { version = "=0.33.1", default-features = false, features = ["experimental_metrics_custom_reader", "testing"] }
-opentelemetry-otlp = { version = "=0.33.1", default-features = false, features = ["http-proto", "metrics", "reqwest-blocking-client", "reqwest-rustls"] }
+opentelemetry = { version = "0.33", default-features = false, features = ["metrics"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["experimental_metrics_custom_reader", "rt-tokio", "testing"] }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "metrics", "tls-aws-lc"] }
+# Generated OTLP collector service for the loopback exporter tests.
+opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic", "metrics"] }
+tonic = { version = "0.14", features = ["transport", "tls-native-roots"] }
 jsonwebtoken = "11"
 serde_json = "1"
 futures-util = { version = "0.3", default-features = false }

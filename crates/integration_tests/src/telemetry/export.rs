@@ -1,13 +1,23 @@
-//! Local OTLP/HTTP test listener. Decode only the protobuf fields asserted
-//! here, using the same prost re-export as the generated gRPC fixture.
+//! Local OTLP/gRPC test collector. Decode only the protobuf fields asserted
+//! here, using the same prost and codec re-exports as the generated gRPC
+//! fixture, so the stand-in consumer needs no OpenTelemetry proto crate.
 
+use std::convert::Infallible;
+use std::future::{Ready, ready};
 use std::process::Command;
+use std::task::{Context, Poll};
 
+use rust_grpc_lib::__private::tonic_prost::ProstCodec;
 use rust_grpc_lib::prost::Message;
 use rust_grpc_lib::telemetry::{DEFAULT_DURATION_BUCKET_BOUNDS_SECONDS, Telemetry};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc::{self, UnboundedReceiver};
+use rust_grpc_lib::tonic::body::Body as GrpcBody;
+use rust_grpc_lib::tonic::codegen::{Body, BoxFuture, Service, StdError, http};
+use rust_grpc_lib::tonic::server::{Grpc, NamedService, UnaryService};
+use rust_grpc_lib::tonic::transport::Server;
+use rust_grpc_lib::tonic::transport::server::TcpIncoming;
+use rust_grpc_lib::tonic::{Request, Status};
+use tokio::net::TcpListener;
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::task::JoinHandle;
 
 use super::*;
@@ -16,13 +26,21 @@ use crate::support::capture_logs;
 const PROBE: &str = "runtime.scheduling_delay";
 const COUNTER: &str = "test.consumer.calls";
 const HISTOGRAM: &str = "test.consumer.value";
+const METRICS_SERVICE: &str = "opentelemetry.proto.collector.metrics.v1.MetricsService";
+const EXPORT_PATH: &str = "/opentelemetry.proto.collector.metrics.v1.MetricsService/Export";
 
+/// `ExportMetricsServiceRequest`.
 #[derive(Clone, PartialEq, Message)]
 #[prost(prost_path = "::rust_grpc_lib::prost")]
 struct Export {
     #[prost(message, repeated, tag = "1")]
     resources: Vec<ResourceMetrics>,
 }
+
+/// `ExportMetricsServiceResponse`; an empty message is full success.
+#[derive(Clone, PartialEq, Message)]
+#[prost(prost_path = "::rust_grpc_lib::prost")]
+struct ExportResponse {}
 
 #[derive(Clone, PartialEq, Message)]
 #[prost(prost_path = "::rust_grpc_lib::prost")]
@@ -118,16 +136,14 @@ struct Collector {
 impl Collector {
     async fn bind() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = format!("http://{}/test/metrics", listener.local_addr().unwrap());
+        let endpoint = format!("http://{}", listener.local_addr().unwrap());
         let (tx, exports) = mpsc::unbounded_channel();
         let task = tokio::spawn(async move {
-            loop {
-                let (stream, _) = listener.accept().await.unwrap();
-                let export = receive(stream).await;
-                if tx.send(export).is_err() {
-                    break;
-                }
-            }
+            Server::builder()
+                .add_service(MetricsService(tx))
+                .serve_with_incoming(TcpIncoming::from(listener))
+                .await
+                .unwrap();
         });
         Self {
             endpoint,
@@ -156,7 +172,7 @@ impl Collector {
             }
         })
         .await
-        .expect("no matching OTLP/HTTP export")
+        .expect("no matching OTLP/gRPC export")
     }
 
     fn assert_no_export(&mut self) {
@@ -166,7 +182,7 @@ impl Collector {
         );
         assert!(
             self.exports.try_recv().is_err(),
-            "unexpected OTLP/HTTP export"
+            "unexpected OTLP/gRPC export"
         );
     }
 }
@@ -177,43 +193,54 @@ impl Drop for Collector {
     }
 }
 
-async fn receive(stream: TcpStream) -> Export {
-    let mut stream = BufReader::new(stream);
-    let mut line = String::new();
-    stream.read_line(&mut line).await.unwrap();
-    assert_eq!(line, "POST /test/metrics HTTP/1.1\r\n");
-    let mut length = None;
-    let mut protobuf = false;
-    loop {
-        line.clear();
-        assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
-        if line == "\r\n" {
-            break;
-        }
-        let (name, value) = line.split_once(':').unwrap();
-        if name.eq_ignore_ascii_case("content-length") {
-            length = Some(value.trim().parse::<usize>().unwrap());
-        }
-        if name.eq_ignore_ascii_case("content-type") {
-            protobuf = value.trim() == "application/x-protobuf";
-        }
-    }
-    assert!(protobuf);
-    let length = length.expect("OTLP request must have Content-Length");
-    assert!((1..=64 * 1024).contains(&length));
-    let mut body = vec![0; length];
-    stream.read_exact(&mut body).await.unwrap();
-    let export = Export::decode(body.as_slice()).unwrap();
-    stream
-        .get_mut()
-        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-        .await
-        .unwrap();
-    export
+/// OTLP `MetricsService` with only the unary `Export` method, which is all
+/// the exporter calls. Any other path is a test failure.
+#[derive(Clone)]
+struct MetricsService(UnboundedSender<Export>);
+
+impl NamedService for MetricsService {
+    const NAME: &'static str = METRICS_SERVICE;
 }
 
-// Exporter and proxy settings belong to the process. The child avoids unsafe
-// environment mutation and won't inherit ambient collectors, proxies or headers.
+impl<B> Service<http::Request<B>> for MetricsService
+where
+    B: Body + Send + 'static,
+    B::Error: Into<StdError> + Send + 'static,
+{
+    type Response = http::Response<GrpcBody>;
+    type Error = Infallible;
+    type Future = BoxFuture<Self::Response, Self::Error>;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, request: http::Request<B>) -> Self::Future {
+        assert_eq!(request.uri().path(), EXPORT_PATH);
+        let handler = ExportHandler(self.0.clone());
+        Box::pin(async move {
+            let mut grpc = Grpc::new(ProstCodec::<ExportResponse, Export>::default());
+            Ok(grpc.unary(handler, request).await)
+        })
+    }
+}
+
+struct ExportHandler(UnboundedSender<Export>);
+
+impl UnaryService<Export> for ExportHandler {
+    type Response = ExportResponse;
+    type Future = Ready<Result<rust_grpc_lib::tonic::Response<ExportResponse>, Status>>;
+
+    fn call(&mut self, request: Request<Export>) -> Self::Future {
+        // The receiver is gone only after the test stopped reading.
+        let _ = self.0.send(request.into_inner());
+        ready(Ok(rust_grpc_lib::tonic::Response::new(ExportResponse {})))
+    }
+}
+
+// The OTLP exporter reads endpoint, header, timeout and compression settings
+// from the process environment. The child avoids unsafe environment mutation
+// and won't inherit an ambient collector or exporter settings.
 #[tokio::test]
 async fn loopback_export_and_probe() {
     const CHILD: &str = "C14_TELEMETRY_CHILD";

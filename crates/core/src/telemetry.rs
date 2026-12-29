@@ -1,5 +1,5 @@
 //! OpenTelemetry metrics for gRPC calls and runtime scheduling delay.
-//! Configure OTLP/HTTP export with [`TelemetryConfig`] and share a provider via
+//! Configure OTLP/gRPC export with [`TelemetryConfig`] and share a provider via
 //! [`Telemetry`] without installing it globally.
 
 use std::sync::{Arc, Mutex};
@@ -13,15 +13,16 @@ use opentelemetry_sdk::{
     metrics::{SdkMeterProvider, reader::MetricReader},
 };
 
-use self::exporter::ProviderShutdownSender;
+use exporter::ProviderShutdownSender;
+
+pub(crate) mod label;
+pub(crate) mod layer;
+pub(crate) mod recorder;
 
 mod call;
 mod config;
 mod exporter;
-pub(crate) mod label;
-pub(crate) mod layer;
 mod probe;
-pub(crate) mod recorder;
 #[cfg(test)]
 mod tests;
 
@@ -51,14 +52,21 @@ struct Lifecycle {
 }
 
 impl Telemetry {
-    /// Needs no Tokio runtime or live collector. The meter is a no-op if the
-    /// SDK is disabled, no endpoint is set, or exporter setup fails.
+    /// Needs no live collector. With an endpoint, call it inside the Tokio
+    /// runtime that will serve: the exporter's gRPC channel runs on that
+    /// runtime, so exports stop when it does. The meter is a no-op if the SDK
+    /// is disabled, no endpoint is set, there is no current Tokio runtime, or
+    /// exporter setup fails.
     ///
     /// ```
     /// use rust_grpc_lib::telemetry::{Telemetry, TelemetryConfig};
     ///
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() {
     /// let telemetry = Telemetry::start(TelemetryConfig::from_env());
     /// let meter = telemetry.meter();
+    /// telemetry.shutdown().await;
+    /// # }
     /// ```
     #[must_use = "keep the telemetry handle to use its meter and shut down its provider"]
     pub fn start(config: TelemetryConfig) -> Self {
@@ -66,7 +74,11 @@ impl Telemetry {
             return Self::noop(config.duration_buckets);
         };
         let interval = config.export_interval;
-        Self::start_with_reader(move || exporter::otlp_reader(&endpoint, interval), config)
+        let runtime = tokio::runtime::Handle::try_current().ok();
+        Self::start_with_reader(
+            move || exporter::otlp_reader(&endpoint, interval, runtime),
+            config,
+        )
     }
 
     /// Whether a real provider is running, as opposed to a no-op meter.

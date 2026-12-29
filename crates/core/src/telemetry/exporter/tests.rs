@@ -4,70 +4,77 @@ use std::{
     time::{Duration, Instant},
 };
 
+use opentelemetry_proto::tonic::collector::metrics::v1::{
+    ExportMetricsServiceRequest, ExportMetricsServiceResponse,
+    metrics_service_server::{MetricsService, MetricsServiceServer},
+};
 use opentelemetry_sdk::{
     error::{OTelSdkError, OTelSdkResult},
     metrics::{InstrumentKind, Pipeline, Temporality, data::ResourceMetrics, reader::MetricReader},
 };
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpSocket},
+    sync::mpsc as async_mpsc,
 };
+use tonic::{Request, Response, Status, transport::Server};
 
 use super::super::{Telemetry, TelemetryConfig, tests::capture_logs};
 use super::SHUTDOWN_TIMEOUT;
 
-#[test]
-fn invalid_endpoint_degrades_to_noop_and_does_not_log_the_url() {
+#[tokio::test]
+async fn invalid_endpoint_degrades_to_noop_and_does_not_log_the_url() {
     let (logs, _guard) = capture_logs();
-    let telemetry = Telemetry::start(
-        TelemetryConfig::default().endpoint("ftp://localhost/metrics?token=secret-value"),
-    );
-    assert!(!telemetry.is_enabled());
-    assert!(logs.text().contains("invalid OTLP/HTTP endpoint"));
+    for endpoint in [
+        "ftp://localhost:4317?token=secret-value",
+        "/relative?token=secret-value",
+    ] {
+        let telemetry = Telemetry::start(TelemetryConfig::default().endpoint(endpoint));
+        assert!(!telemetry.is_enabled());
+    }
+    assert_eq!(logs.text().matches("invalid OTLP/gRPC endpoint").count(), 2);
     assert!(!logs.text().contains("secret-value"));
 }
 
 #[test]
-fn starts_outside_tokio() {
-    let telemetry =
-        Telemetry::start(TelemetryConfig::default().endpoint("http://127.0.0.1:9/v1/metrics"));
-    assert!(telemetry.is_enabled());
-    tokio::runtime::Builder::new_current_thread()
-        .enable_time()
-        .build()
-        .unwrap()
-        .block_on(telemetry.shutdown());
+fn outside_tokio_degrades_to_noop() {
+    let (logs, _guard) = capture_logs();
+    let telemetry = Telemetry::start(TelemetryConfig::default().endpoint("http://127.0.0.1:9"));
+    assert!(!telemetry.is_enabled());
+    assert!(logs.text().contains("no Tokio runtime"));
 }
 
 #[tokio::test]
-async fn shutdown_posts_metrics_over_otlp_http() {
+async fn https_endpoint_starts_with_tls() {
+    let (logs, _guard) = capture_logs();
+    let telemetry = Telemetry::start(TelemetryConfig::default().endpoint("https://127.0.0.1:9"));
+    assert!(telemetry.is_enabled(), "{}", logs.text());
+    telemetry.shutdown().await;
+}
+
+/// Loopback OTLP/gRPC collector that forwards each request.
+struct Collector(async_mpsc::UnboundedSender<ExportMetricsServiceRequest>);
+
+#[tonic::async_trait]
+impl MetricsService for Collector {
+    async fn export(
+        &self,
+        request: Request<ExportMetricsServiceRequest>,
+    ) -> Result<Response<ExportMetricsServiceResponse>, Status> {
+        let _ = self.0.send(request.into_inner());
+        Ok(Response::new(ExportMetricsServiceResponse::default()))
+    }
+}
+
+#[tokio::test]
+async fn shutdown_exports_metrics_over_otlp_grpc() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let endpoint = format!("http://{}/custom/metrics", listener.local_addr().unwrap());
-    let received = tokio::spawn(async move {
-        let mut first = None;
-        // The SDK exports both on force_flush and during reader shutdown.
-        for _ in 0..2 {
-            let (mut stream, _) = listener.accept().await.unwrap();
-            let mut headers = Vec::new();
-            while !headers.ends_with(b"\r\n\r\n") {
-                headers.push(stream.read_u8().await.unwrap());
-                assert!(headers.len() <= 16 * 1024);
-            }
-            let headers = String::from_utf8(headers).unwrap().to_ascii_lowercase();
-            let length = headers
-                .lines()
-                .find_map(|line| line.strip_prefix("content-length:")?.trim().parse().ok())
-                .unwrap();
-            let mut body = vec![0; length];
-            stream.read_exact(&mut body).await.unwrap();
-            stream
-                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                .await
-                .unwrap();
-            first.get_or_insert((headers, body));
-        }
-        first.unwrap()
-    });
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let (tx, mut rx) = async_mpsc::unbounded_channel();
+    let server = tokio::spawn(
+        Server::builder()
+            .add_service(MetricsServiceServer::new(Collector(tx)))
+            .serve_with_incoming(tonic::transport::server::TcpIncoming::from(listener)),
+    );
 
     let (logs, _guard) = capture_logs();
     let telemetry = Telemetry::start(
@@ -82,17 +89,20 @@ async fn shutdown_posts_metrics_over_otlp_http() {
         .build()
         .add(1, &[]);
     telemetry.shutdown().await;
-    let (headers, body) = tokio::time::timeout(Duration::from_secs(1), received)
+    let request = tokio::time::timeout(Duration::from_secs(1), rx.recv())
         .await
         .unwrap()
         .unwrap();
-    assert!(headers.starts_with("post /custom/metrics http/1.1\r\n"));
-    assert!(headers.contains("content-type: application/x-protobuf\r\n"));
-    assert!(
-        body.windows(b"test.loopback.calls".len())
-            .any(|bytes| bytes == b"test.loopback.calls")
-    );
+    let names: Vec<_> = request
+        .resource_metrics
+        .iter()
+        .flat_map(|resource| &resource.scope_metrics)
+        .flat_map(|scope| &scope.metrics)
+        .map(|metric| metric.name.as_str())
+        .collect();
+    assert_eq!(names, ["test.loopback.calls"]);
     assert!(!logs.text().contains("telemetry flush or shutdown failed"));
+    server.abort();
 }
 
 #[tokio::test]
@@ -100,7 +110,7 @@ async fn unreachable_endpoint_does_not_block_start_or_shutdown() {
     // Reserve an ephemeral port without listening, so another test cannot take it.
     let socket = TcpSocket::new_v4().unwrap();
     socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
-    let endpoint = format!("http://{}/v1/metrics", socket.local_addr().unwrap());
+    let endpoint = format!("http://{}", socket.local_addr().unwrap());
     let begin = Instant::now();
     let telemetry = Telemetry::start(TelemetryConfig::default().endpoint(endpoint));
     assert!(telemetry.is_enabled());
