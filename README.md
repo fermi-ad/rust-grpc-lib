@@ -108,7 +108,7 @@ For a complete, runnable service, start from the [service template](https://gith
 
 - **Access gate:** per-method policies enforced before any handler, with no switch to turn auth off. [Server guide](docs/server.md#writing-an-access-controlled-service)
 - **Server:** `GrpcServer` with open health checks, RPC timeouts and signal-driven graceful shutdown. [Building and serving](docs/server.md#building-and-serving), [Graceful shutdown](docs/server.md#graceful-shutdown)
-- **Telemetry:** per-RPC `tracing` spans, and call metrics exported over OTLP/HTTP when an endpoint is configured. [Telemetry](docs/server.md#telemetry), [Tracing and logs](docs/server.md#tracing-and-logs)
+- **Telemetry:** per-RPC `tracing` spans, and call metrics exported over OTLP/gRPC when an endpoint is configured. [Telemetry](docs/server.md#telemetry), [Tracing and logs](docs/server.md#tracing-and-logs)
 - **Clients:** generated `public` and `authenticated` constructors on a shared, lazily connected channel pool, plus token forwarding between services. [Client guide](docs/client.md)
 - **Testing helpers:** token minting, handler request builders, a loopback `TestServer`, health, conformance, span and in-memory metric checks. [Testing guide](docs/testing.md)
 - **Build-time proto generation:** every bundled proto is compiled by `generate_protos`. Protos come only from [interface-definitions](https://github.com/fermi-ad/interface-definitions); to add or change an RPC, change it there and run the bump workflow below. [Generating the protos](docs/server.md#generating-the-protos)

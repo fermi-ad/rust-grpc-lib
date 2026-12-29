@@ -182,19 +182,20 @@ With the `server` feature, every server records call metrics for application RPC
 
 ### Export metrics
 
-Set the collector's metrics URL and a service name before launching:
+Set the collector's OTLP/gRPC URL and a service name before launching:
 
 ```sh
-export OTEL_EXPORTER_OTLP_METRICS_ENDPOINT=http://localhost:4318/v1/metrics
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
 export OTEL_SERVICE_NAME=example
 ```
 
-No code is needed: the builder reads the environment on the first `meter()` call or when serving starts. The endpoint must be an absolute `http` or `https` URL for **OTLP/HTTP with protobuf**, not OTLP/gRPC. Startup does not check that the collector is reachable.
+No code is needed: the builder reads the environment on the first `meter()` call or when serving starts. The endpoint must be an absolute `http` or `https` URL for **OTLP/gRPC**, not OTLP/HTTP; gRPC routes by service name, so any path is ignored. `https` uses TLS with the platform's root certificates. Startup does not check that the collector is reachable.
+
+The exporter's gRPC channel runs on the Tokio runtime that is current when telemetry starts, which for server-owned telemetry is the runtime that serves. A `Telemetry::start` or first `meter()` call outside a Tokio runtime logs an error and uses a no-op meter.
 
 | Variable | Default and behavior |
 |---|---|
-| `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | Full metrics URL, used as is. No default; empty counts as unset |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | Base URL; `/v1/metrics` is appended when the variable above is unset. Empty counts as unset |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/gRPC collector URL, used as is. No default; empty counts as unset |
 | `OTEL_SDK_DISABLED` | `true` (case-insensitive) disables export even with an endpoint |
 | `OTEL_METRIC_EXPORT_INTERVAL` | Milliseconds, positive integer. Unset, zero or invalid: 10000 |
 | `OTEL_SERVICE_NAME` | Non-empty value wins over `service.name` in `OTEL_RESOURCE_ATTRIBUTES`. Fallback: `unknown_service:<executable name>` |
@@ -208,8 +209,8 @@ For programmatic settings, start from `TelemetryConfig::from_env()`, apply sette
 
 ```rust
 let config = TelemetryConfig::from_env()
-    .endpoint("http://localhost:4318/v1/metrics") // full URL; empty clears it
-    .service_name("example")                      // empty restores the executable-based fallback
+    .endpoint("http://localhost:4317") // OTLP/gRPC URL; empty clears it
+    .service_name("example")           // empty restores the executable-based fallback
     .service_version("1.2.3")
     .duration_bucket_bounds_seconds(vec![0.005, 0.05, 0.5])
     .runtime_scheduling_probe(false);

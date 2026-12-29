@@ -10,7 +10,10 @@ fn histograms_snapshot_cumulative_points_with_stringified_attributes() {
         .with_unit("s")
         .with_boundaries(vec![0.25, 0.5])
         .build();
-    assert!(metrics.histograms("test.duration").is_empty());
+    assert_eq!(
+        metrics.histograms("test.duration"),
+        [] as [HistogramSnapshot; 0]
+    );
     let attrs = [
         KeyValue::new("worker", "first"),
         KeyValue::new("attempt", 2_i64),
@@ -76,7 +79,10 @@ async fn instances_are_isolated_and_keep_final_metrics_after_shutdown() {
         .u64_counter("test.completed")
         .build();
     counter.add(1, &[]);
-    assert!(second.counters("test.completed").is_empty());
+    assert_eq!(
+        second.counters("test.completed"),
+        [] as [CounterSnapshot; 0]
+    );
     other.add(10, &[]);
     assert_eq!(first.counters("test.completed")[0].value, 1.0);
     counter.add(2, &[]);
@@ -139,6 +145,10 @@ async fn calls_timeout_lists_observed_series() {
 }
 
 #[tokio::test(start_paused = true)]
+#[expect(
+    clippy::float_cmp,
+    reason = "the counter sums small integers, which `f64` represents exactly"
+)]
 async fn wait_until_polls_fresh_data_and_checks_immediately() {
     let metrics = InMemoryMetrics::new();
     metrics

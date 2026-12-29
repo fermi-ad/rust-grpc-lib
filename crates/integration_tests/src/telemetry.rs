@@ -11,7 +11,7 @@ use rust_grpc_lib::auth::{AuthenticatedContext, KeyValidator};
 use rust_grpc_lib::server::{GrpcServer, GrpcServerBuilder};
 use rust_grpc_lib::telemetry::TelemetryConfig;
 use rust_grpc_lib::testing::{
-    InMemoryMetrics, ServingStatus, StreamExt, TestServer, call_rpc, health_watch,
+    CounterSnapshot, InMemoryMetrics, ServingStatus, StreamExt, TestServer, call_rpc, health_watch,
 };
 use rust_grpc_lib::tonic::{Code, Response, Status};
 use tokio::sync::Notify;
@@ -101,12 +101,13 @@ fn assert_calls(metrics: &InMemoryMetrics, expected: &[(&str, Code, u64)]) {
         .collect();
     assert_eq!(actual, expected);
     let active = metrics.counters(ACTIVE);
-    assert!(!active.is_empty());
+    assert_ne!(active, [] as [CounterSnapshot; 0]);
     assert!(active.iter().all(|point| point.value == 0.0), "{active:?}");
 }
 
 #[tokio::test]
 async fn auth_health_and_unknown_routes_have_exact_bounded_labels() {
+    const UNKNOWN_PATHS: u64 = 32;
     let server = TestServer::builder(TEST_KID)
         .with_metrics()
         .add_service(ExampleDbServer::new, Stub::default())
@@ -150,7 +151,6 @@ async fn auth_health_and_unknown_routes_have_exact_bounded_labels() {
         .code(),
         Code::Unimplemented
     );
-    const UNKNOWN_PATHS: u64 = 32;
     for index in 0..UNKNOWN_PATHS {
         assert_eq!(
             call_rpc(
@@ -236,6 +236,10 @@ async fn assert_timeout_metrics(
 }
 
 #[tokio::test]
+#[expect(
+    clippy::float_cmp,
+    reason = "the counter sums small integers, which `f64` represents exactly"
+)]
 async fn dropping_in_flight_unary_and_stream_records_cancelled_once_each() {
     let stub = Stub::default();
     let entered = Arc::clone(&stub.entered);

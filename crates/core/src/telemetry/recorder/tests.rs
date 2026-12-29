@@ -12,7 +12,9 @@ use std::{
 use http_body::{Body, Frame};
 use opentelemetry_sdk::metrics::{
     InMemoryMetricExporter, PeriodicReader,
-    data::{AggregatedMetrics, HistogramDataPoint, Metric, MetricData, ResourceMetrics},
+    data::{
+        AggregatedMetrics, HistogramDataPoint, Metric, MetricData, ResourceMetrics, ScopeMetrics,
+    },
     reader::MetricReader,
 };
 use tonic::codegen::{
@@ -66,16 +68,13 @@ async fn duration_counts_every_status_health_and_unlisted_paths() {
         )
     }));
     let mut expected = Vec::new();
-    for (code, status) in [
+    for (code, status) in (0_i64..).zip([
         "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ]) {
         let response = service.call(request(PATH, status)).await.unwrap();
         assert_eq!(response.headers()["grpc-status"], status);
         let name = (code != 0).then(|| format!("{:?}", Code::from_bytes(status.as_bytes())));
-        expected.push((METHOD, code as i64, name, 1));
+        expected.push((METHOD, code, name, 1));
     }
     for (path, status) in [
         ("/grpc.health.v1.Health/Check", "0"),
@@ -129,7 +128,7 @@ async fn active_tracks_overlapping_calls_and_observer_matches_terminal_metrics()
     let layer = layer(
         &telemetry,
         Some(Arc::new(move |summary| {
-            summaries.lock().unwrap().push(*summary)
+            summaries.lock().unwrap().push(*summary);
         })),
     );
 
@@ -262,7 +261,7 @@ async fn noop_meter_still_notifies_observer() {
     let layer = layer(
         &Telemetry::start(TelemetryConfig::default()),
         Some(Arc::new(move |summary| {
-            summaries.lock().unwrap().push(*summary)
+            summaries.lock().unwrap().push(*summary);
         })),
     );
     let mut service = layer.layer(service_fn(|_: Request<()>| {
@@ -323,7 +322,7 @@ fn collect(reader: &impl MetricReader) -> ResourceMetrics {
 fn metric<'a>(metrics: &'a ResourceMetrics, name: &str) -> Option<&'a Metric> {
     metrics
         .scope_metrics()
-        .flat_map(|scope| scope.metrics())
+        .flat_map(ScopeMetrics::metrics)
         .find(|metric| metric.name() == name)
 }
 

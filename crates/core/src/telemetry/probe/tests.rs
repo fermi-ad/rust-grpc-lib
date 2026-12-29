@@ -4,7 +4,7 @@ use super::*;
 use crate::telemetry::TelemetryConfig;
 use opentelemetry_sdk::metrics::{
     InMemoryMetricExporter, PeriodicReader,
-    data::{AggregatedMetrics, HistogramDataPoint, MetricData, ResourceMetrics},
+    data::{AggregatedMetrics, HistogramDataPoint, MetricData, ResourceMetrics, ScopeMetrics},
     reader::MetricReader,
 };
 use tokio::{task::yield_now, time::advance};
@@ -35,7 +35,7 @@ async fn probe_keeps_absolute_cadence_and_skips_missed_ticks() {
     assert_eq!(delayed.bucket_counts().collect::<Vec<_>>(), [2, 0, 1]);
     assert_eq!(delayed.attributes().count(), 0);
 
-    elapse(SAMPLE_PERIOD - Duration::from_millis(1)).await;
+    elapse(SAMPLE_PERIOD.checked_sub(Duration::from_millis(1)).unwrap()).await;
     assert_eq!(point(&reader).unwrap().count(), 3);
     elapse(Duration::from_millis(2)).await;
     assert_eq!(point(&reader).unwrap().count(), 4);
@@ -119,7 +119,7 @@ async fn probe_stops_before_provider_shutdown_even_with_an_active_server() {
     // set when shutdown hands teardown off to the provider thread.
     let shutdown = telemetry.clone().shutdown();
     tokio::pin!(shutdown);
-    let _ = std::future::poll_fn(|cx| {
+    std::future::poll_fn(|cx| {
         let _ = shutdown.as_mut().poll(cx);
         std::task::Poll::Ready(())
     })
@@ -162,7 +162,7 @@ fn point(reader: &impl MetricReader) -> Option<HistogramDataPoint<f64>> {
     reader.collect(&mut metrics).unwrap();
     let metric = metrics
         .scope_metrics()
-        .flat_map(|scope| scope.metrics())
+        .flat_map(ScopeMetrics::metrics)
         .find(|metric| metric.name() == "runtime.scheduling_delay")?;
     assert_eq!(metric.unit(), "s");
     let AggregatedMetrics::F64(MetricData::Histogram(histogram)) = metric.data() else {

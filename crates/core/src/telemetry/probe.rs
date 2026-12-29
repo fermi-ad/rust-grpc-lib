@@ -68,9 +68,9 @@ async fn sample_scheduling_delay(
         tokio::select! {
             biased;
             _ = stop_rx.changed() => return,
-            _ = sleep_until(deadline) => {
-                let stop_requested = stop_rx.borrow();
-                if *stop_requested {
+            () = sleep_until(deadline) => {
+                let stop_requested = *stop_rx.borrow();
+                if stop_requested {
                     return;
                 }
                 let now = Instant::now();

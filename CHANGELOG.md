@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [10.0.0] — 2026-12-29
+
+This is a breaking release. Read "Migrating from 9.x" below before upgrading.
+
+Server metrics now export over OTLP/gRPC instead of OTLP/HTTP, which changes the endpoint configuration and requires a Tokio runtime when export starts.
+
+### Changed (breaking)
+
+- **Metrics export uses OTLP/gRPC instead of OTLP/HTTP.** Point the endpoint at the collector's gRPC receiver (normally port 4317), for example `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317`. The URL is used as is; `/v1/metrics` is no longer appended, and any path is ignored because gRPC routes by service name. `https` endpoints use TLS (rustls with aws-lc) and the platform's root certificates, as before.
+- **`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` is no longer read.** This crate exports only metrics, so `OTEL_EXPORTER_OTLP_ENDPOINT` is the single endpoint variable. A deployment that sets only the metrics variable now gets a no-op meter.
+- **Telemetry export needs a Tokio runtime.** With an endpoint configured, `Telemetry::start` and a builder's first `meter()` call must run inside Tokio; the exporter's channel runs on that runtime. Outside one they log "failed to start telemetry; using a no-op meter" with reason `no Tokio runtime`.
+- **Startup failure reasons say `OTLP/gRPC`** (`invalid OTLP/gRPC endpoint`, `could not build OTLP/gRPC exporter`) instead of `OTLP/HTTP`. Update any log alerts that match the old text.
+
+### Internal
+
+- The exporter tests and the `integration_tests` telemetry suite use a loopback OTLP/gRPC collector instead of a raw HTTP listener.
+
+### Migrating from 9.x
+
+1. **Point the endpoint at the collector's OTLP/gRPC receiver.** Replace an OTLP/HTTP URL such as `http://collector:4318/v1/metrics` with `http://collector:4317`, dropping the path.
+2. **Use `OTEL_EXPORTER_OTLP_ENDPOINT`.** Rename `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` if you set it, and remove any `/v1/metrics` suffix you relied on being appended. Values passed to `TelemetryConfig::endpoint(..)` need the same change.
+3. **Start telemetry inside Tokio.** If you call `Telemetry::start` or the builder's `meter()` before entering the runtime (for example, in a synchronous `main` before `block_on`), move the call inside it.
+
+---
+
 ## [9.1.0] — 2026-12-22
 
 ### Changed

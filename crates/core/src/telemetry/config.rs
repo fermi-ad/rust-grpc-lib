@@ -42,8 +42,7 @@ impl TelemetryConfig {
     ///
     /// | Variable | Effect |
     /// | --- | --- |
-    /// | `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | Full OTLP/HTTP metrics URL. Takes precedence over `OTEL_EXPORTER_OTLP_ENDPOINT`; an empty value is ignored. |
-    /// | `OTEL_EXPORTER_OTLP_ENDPOINT` | Base OTLP/HTTP URL. Appends `/v1/metrics` when the metrics-specific endpoint is unset. An empty value is ignored. |
+    /// | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP/gRPC collector URL, used as is. An empty value is ignored. |
     /// | `OTEL_SDK_DISABLED` | `true` (case-insensitive) disables export, even with an endpoint. |
     /// | `OTEL_METRIC_EXPORT_INTERVAL` | Positive integer milliseconds; zero or invalid values use the 10-second default. |
     /// | `OTEL_SERVICE_NAME` | Non-empty name, overriding `service.name` from the resource attributes. |
@@ -55,7 +54,8 @@ impl TelemetryConfig {
         Self::from_lookup(|key| env::var(key).ok())
     }
 
-    /// An empty URL clears the endpoint.
+    /// The OTLP/gRPC collector URL, such as `http://localhost:4317`. An empty
+    /// URL clears the endpoint.
     #[must_use = "this consumes the config and returns an updated one"]
     pub fn endpoint(mut self, url: impl Into<String>) -> Self {
         self.endpoint = Some(url.into()).filter(|url| !url.is_empty());
@@ -133,8 +133,7 @@ impl TelemetryConfig {
 
     pub(super) fn from_lookup(lookup: impl Fn(&str) -> Option<String>) -> Self {
         let non_empty = |key| lookup(key).filter(|value| !value.is_empty());
-        let endpoint = non_empty("OTEL_EXPORTER_OTLP_METRICS_ENDPOINT")
-            .or_else(|| non_empty("OTEL_EXPORTER_OTLP_ENDPOINT").map(metrics_url));
+        let endpoint = non_empty("OTEL_EXPORTER_OTLP_ENDPOINT");
         let sdk_disabled =
             lookup("OTEL_SDK_DISABLED").is_some_and(|value| value.eq_ignore_ascii_case("true"));
         let export_interval = lookup("OTEL_METRIC_EXPORT_INTERVAL")
@@ -205,21 +204,15 @@ fn valid_buckets(bounds: &[f64]) -> bool {
         && bounds.windows(2).all(|pair| pair[0] < pair[1])
 }
 
-fn metrics_url(mut base: String) -> String {
-    if !base.ends_with('/') {
-        base.push('/');
-    }
-    base.push_str("v1/metrics");
-    base
-}
-
 fn default_service_name() -> String {
     env::current_exe()
         .ok()
         .as_deref()
         .and_then(Path::file_name)
-        .map(|name| format!("unknown_service:{}", name.to_string_lossy()))
-        .unwrap_or_else(|| String::from("unknown_service"))
+        .map_or_else(
+            || String::from("unknown_service"),
+            |name| format!("unknown_service:{}", name.to_string_lossy()),
+        )
 }
 
 fn resource_service_name(attributes: &str) -> Option<String> {

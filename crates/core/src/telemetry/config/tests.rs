@@ -11,11 +11,9 @@ use super::{
     DEFAULT_DURATION_BUCKET_BOUNDS_SECONDS, Duration, LOG_TARGET, TelemetryConfig, valid_buckets,
 };
 
-const BASE_ENDPOINT: &str = "https://collector.example";
-const METRICS_ENDPOINT: &str = "https://collector.example/v1/metrics";
-const SIGNAL_ENDPOINT: &str = "https://collector.example/custom";
-const BASE_VAR: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
-const SIGNAL_VAR: &str = "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT";
+const ENDPOINT: &str = "https://collector.example:4317";
+const OTHER_ENDPOINT: &str = "https://other.example:4317";
+const ENDPOINT_VAR: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
 
 fn config(vars: &[(&str, &str)]) -> TelemetryConfig {
     let vars: HashMap<_, _> = vars.iter().copied().collect();
@@ -59,30 +57,20 @@ fn default_buckets_cover_six_decades_and_common_latency_budgets() {
 }
 
 #[test]
-fn endpoints_use_signal_before_base_and_only_empty_is_unset() {
-    for (vars, endpoint) in [
+fn endpoint_is_used_as_is_and_only_empty_is_unset() {
+    for (value, endpoint) in [
+        (ENDPOINT, Some(ENDPOINT)),
         (
-            &[(BASE_VAR, BASE_ENDPOINT), (SIGNAL_VAR, SIGNAL_ENDPOINT)][..],
-            Some(SIGNAL_ENDPOINT),
+            "https://collector.example:4317/",
+            Some("https://collector.example:4317/"),
         ),
-        (
-            &[(BASE_VAR, BASE_ENDPOINT), (SIGNAL_VAR, "")][..],
-            Some(METRICS_ENDPOINT),
-        ),
-        (
-            &[(BASE_VAR, "https://collector.example/")][..],
-            Some(METRICS_ENDPOINT),
-        ),
-        (&[(BASE_VAR, ""), (SIGNAL_VAR, "")][..], None),
-        (
-            &[(BASE_VAR, BASE_ENDPOINT), (SIGNAL_VAR, " ")][..],
-            Some(" "),
-        ),
+        ("", None),
+        (" ", Some(" ")),
     ] {
-        assert_eq!(config(vars).export_endpoint(), endpoint);
+        assert_eq!(config(&[(ENDPOINT_VAR, value)]).export_endpoint(), endpoint);
     }
     assert_eq!(
-        config(&[(BASE_VAR, BASE_ENDPOINT)])
+        config(&[(ENDPOINT_VAR, ENDPOINT)])
             .endpoint("")
             .export_endpoint(),
         None
@@ -99,11 +87,8 @@ fn sdk_disable_takes_precedence_over_endpoint() {
         ("1", false),
         (" true ", false),
     ] {
-        let config = config(&[(BASE_VAR, BASE_ENDPOINT), ("OTEL_SDK_DISABLED", value)]);
-        assert_eq!(
-            config.export_endpoint(),
-            (!disabled).then_some(METRICS_ENDPOINT)
-        );
+        let config = config(&[(ENDPOINT_VAR, ENDPOINT), ("OTEL_SDK_DISABLED", value)]);
+        assert_eq!(config.export_endpoint(), (!disabled).then_some(ENDPOINT));
     }
 }
 
@@ -181,7 +166,7 @@ fn service_identity_uses_explicit_name_then_env_then_resource_then_executable() 
 #[test]
 fn explicit_setters_override_the_environment_snapshot() {
     let config = config(&[
-        (SIGNAL_VAR, SIGNAL_ENDPOINT),
+        (ENDPOINT_VAR, OTHER_ENDPOINT),
         ("OTEL_SDK_DISABLED", "true"),
         ("OTEL_METRIC_EXPORT_INTERVAL", "250"),
         ("OTEL_SERVICE_NAME", "deployment"),
@@ -191,14 +176,14 @@ fn explicit_setters_override_the_environment_snapshot() {
     assert_eq!(config.duration_buckets, [0.01, 0.015, 0.05]);
     assert!(!config.runtime_probe);
     let config = config
-        .endpoint(METRICS_ENDPOINT)
+        .endpoint(ENDPOINT)
         .sdk_disabled(false)
         .export_interval(Duration::from_secs(2))
         .service_name("explicit")
         .service_version("42")
         .duration_bucket_bounds_seconds([0.025, 0.1])
         .runtime_scheduling_probe(true);
-    assert_eq!(config.export_endpoint(), Some(METRICS_ENDPOINT));
+    assert_eq!(config.export_endpoint(), Some(ENDPOINT));
     assert_eq!(config.export_interval, Duration::from_secs(2));
     assert_eq!(config.service_name, "explicit");
     assert_eq!(config.service_version.as_deref(), Some("42"));
@@ -272,7 +257,7 @@ fn invalid_buckets_and_probe_warn_without_echoing_input() {
 #[test]
 fn debug_does_not_show_endpoint_credentials_or_read_headers() {
     let config = TelemetryConfig::from_lookup(|key| match key {
-        SIGNAL_VAR => Some("https://user:password@collector.example/metrics?key=secret".into()),
+        ENDPOINT_VAR => Some("https://user:password@collector.example:4317/?key=secret".into()),
         "OTEL_EXPORTER_OTLP_HEADERS" | "OTEL_EXPORTER_OTLP_METRICS_HEADERS" => {
             panic!("unexpected header lookup")
         }

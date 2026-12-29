@@ -7,7 +7,7 @@ use std::{
 use opentelemetry::{Key, Value};
 use opentelemetry_sdk::metrics::{
     InMemoryMetricExporter, PeriodicReader,
-    data::{AggregatedMetrics, MetricData, ResourceMetrics},
+    data::{AggregatedMetrics, Metric, MetricData, ResourceMetrics, ScopeMetrics},
 };
 use tracing::subscriber::DefaultGuard;
 
@@ -53,11 +53,11 @@ async fn duration_histogram_exports_default_bounds_and_seconds() {
         .duration_histogram("test.duration", "duration")
         .record(0.015, &[]);
     telemetry.shutdown().await;
-    let exported = exporter.get_finished_metrics().unwrap();
+    let metrics = exporter.get_finished_metrics().unwrap();
     let mut counts = vec![0; DEFAULT_DURATION_BUCKET_BOUNDS_SECONDS.len() + 1];
     counts[19] = 1;
     assert_histogram(
-        &exported[0],
+        &metrics[0],
         "test.duration",
         &DEFAULT_DURATION_BUCKET_BOUNDS_SECONDS,
         &counts,
@@ -73,8 +73,8 @@ async fn configured_bounds_apply_to_duration_histograms() {
         .record(0.5, &[]);
     telemetry.shutdown().await;
 
-    let exported = exporter.get_finished_metrics().unwrap();
-    assert_histogram(&exported[0], "test.configured", &[0.5, 1.0], &[1, 0, 0]);
+    let metrics = exporter.get_finished_metrics().unwrap();
+    assert_histogram(&metrics[0], "test.configured", &[0.5, 1.0], &[1, 0, 0]);
 }
 
 #[tokio::test]
@@ -124,8 +124,8 @@ async fn providers_are_isolated_and_shutdown_is_shared_by_clones() {
         );
         let names: Vec<_> = exported[0]
             .scope_metrics()
-            .flat_map(|scope| scope.metrics())
-            .map(|metric| metric.name())
+            .flat_map(ScopeMetrics::metrics)
+            .map(Metric::name)
             .collect();
         assert_eq!(names, [name]);
     }
@@ -142,7 +142,7 @@ fn in_memory(config: TelemetryConfig) -> (Telemetry, InMemoryMetricExporter) {
 fn assert_histogram(export: &ResourceMetrics, name: &str, bounds: &[f64], counts: &[u64]) {
     let metric = export
         .scope_metrics()
-        .flat_map(|scope| scope.metrics())
+        .flat_map(ScopeMetrics::metrics)
         .find(|metric| metric.name() == name)
         .unwrap();
     assert_eq!(metric.unit(), "s");

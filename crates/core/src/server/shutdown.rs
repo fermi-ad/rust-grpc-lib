@@ -12,6 +12,10 @@ use tokio::signal::unix::{SignalKind, signal};
 /// On Unix, Tokio's handlers replace the default behavior for these signals
 /// for the rest of the process, even after this future completes or is dropped.
 ///
+/// # Errors
+///
+/// Returns the I/O error if registering a signal handler fails.
+///
 /// # Panics
 ///
 /// On Unix, requires a Tokio runtime with I/O enabled (`enable_all()` suffices).

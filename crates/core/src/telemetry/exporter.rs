@@ -1,12 +1,12 @@
-//! OTLP/HTTP setup and off-runtime provider lifecycle.
+//! OTLP/gRPC setup and off-runtime provider lifecycle.
 
 use std::{sync::mpsc, thread, time::Duration};
 
 use opentelemetry::metrics::{Meter, MeterProvider};
-use opentelemetry_otlp::{MetricExporter, WithExportConfig};
+use opentelemetry_otlp::{MetricExporter, WithExportConfig, WithTonicConfig};
 use opentelemetry_sdk::metrics::{PeriodicReader, SdkMeterProvider};
-use tokio::sync::oneshot;
-use tonic::codegen::http::Uri;
+use tokio::{runtime::Handle, sync::oneshot};
+use tonic::{codegen::http::Uri, transport::ClientTlsConfig};
 
 use super::{LOG_TARGET, METER_NAME};
 
@@ -17,22 +17,40 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub(super) type ProviderShutdownSender = oneshot::Sender<oneshot::Sender<bool>>;
 
+/// `runtime` is the caller's Tokio runtime. The gRPC channel spawns its
+/// connection task there, so it must outlive exports for them to succeed.
 pub(super) fn otlp_reader(
     endpoint: &str,
     interval: Duration,
+    runtime: Option<Handle>,
 ) -> Result<PeriodicReader<MetricExporter>, &'static str> {
     // The exporter only validates URI syntax, which also admits relative URLs
-    // and non-HTTP schemes that would fail on every export.
-    let uri: Uri = endpoint.parse().map_err(|_| "invalid OTLP/HTTP endpoint")?;
-    if !matches!(uri.scheme_str(), Some("http" | "https")) || uri.host().is_none() {
-        return Err("invalid OTLP/HTTP endpoint");
+    // and non-HTTP schemes that would fail on every export. gRPC routes by the
+    // service path, so any path in the endpoint is ignored.
+    let uri: Uri = endpoint.parse().map_err(|_| "invalid OTLP/gRPC endpoint")?;
+    let https = match uri.scheme_str() {
+        Some("https") => true,
+        Some("http") => false,
+        _ => return Err("invalid OTLP/gRPC endpoint"),
+    };
+    if uri.host().is_none() {
+        return Err("invalid OTLP/gRPC endpoint");
     }
-    let exporter = MetricExporter::builder()
-        .with_http()
-        .with_endpoint(endpoint)
-        .build()
-        // Exporter errors can contain URLs or transport settings with secrets.
-        .map_err(|_| "could not build OTLP/HTTP exporter")?;
+    let runtime = runtime.ok_or("no Tokio runtime")?;
+    let mut builder = MetricExporter::builder()
+        .with_tonic()
+        .with_endpoint(endpoint);
+    if https {
+        // The exporter's default TLS config trusts no roots; use the platform store.
+        builder = builder.with_tls_config(ClientTlsConfig::new().with_native_roots());
+    }
+    let exporter = {
+        let _runtime = runtime.enter();
+        builder
+            .build()
+            // Exporter errors can contain URLs or transport settings with secrets.
+            .map_err(|_| "could not build OTLP/gRPC exporter")?
+    };
     Ok(PeriodicReader::builder(exporter)
         .with_interval(interval)
         .build())
@@ -81,10 +99,10 @@ pub(super) async fn flush_and_shutdown_provider(shutdown_tx: ProviderShutdownSen
     match tokio::time::timeout(SHUTDOWN_TIMEOUT, result).await {
         Ok(Ok(true)) => {}
         Ok(Ok(false) | Err(_)) => {
-            tracing::warn!(target: LOG_TARGET, "telemetry flush or shutdown failed")
+            tracing::warn!(target: LOG_TARGET, "telemetry flush or shutdown failed");
         }
         Err(_) => {
-            tracing::warn!(target: LOG_TARGET, "telemetry shutdown timed out after five seconds")
+            tracing::warn!(target: LOG_TARGET, "telemetry shutdown timed out after five seconds");
         }
     }
 }
